@@ -26,6 +26,7 @@ from app.services.extraction import (
 )
 from app.services.llm import LLMClient
 from app.services.ocr import ocr_document
+from app.services.vendors import assign_canonical
 from app.workers.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
@@ -173,10 +174,14 @@ def _extract_fields(db, document, ocr_pages) -> int:
             )
         )
 
+    vendor_name = fields["vendor_name"].value
     db.add(
         Invoice(
             document_id=document.id,
-            vendor_name=fields["vendor_name"].value,
+            vendor_name=vendor_name,
+            # Unido a las otras formas de escribir el mismo proveedor, entre
+            # las facturas de la misma persona.
+            vendor_canonical=assign_canonical(db, document.owner_id, vendor_name),
             vendor_tax_id=fields["vendor_tax_id"].value,
             buyer_name=fields["buyer_name"].value,
             buyer_tax_id=fields["buyer_tax_id"].value,
@@ -188,6 +193,7 @@ def _extract_fields(db, document, ocr_pages) -> int:
             tax_amount=parse_money(fields["tax_amount"].value),
             total=parse_money(fields["total"].value),
             line_items=[item.model_dump() for item in extraction.line_items] or None,
+            category=extraction.category,
         )
     )
     db.commit()

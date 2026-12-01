@@ -21,7 +21,10 @@ la página exacta, y al **Analista IA** del panel, con cifras exactas sacadas de
 consultas SQL ("¿cuál fue el mes más alto?").
 Todo se descarga en un **Excel** listo para el contador: resumen con
 indicadores y gráficos nativos, tabla de facturas con filtros, totales por mes
-y por proveedor, y el detalle de cada línea.
+y por proveedor, y el detalle de cada línea. Cada factura se clasifica en una
+**categoría de gasto** en la misma llamada que la lee, y las variantes de un
+mismo proveedor ("Ferretería El Constructor" / "Ferreteria El Constructor,
+S.A. de C.V.") se **unifican** antes de sumar.
 
 **[Demo en vivo](https://docu-flow-nine-xi.vercel.app)** · [API y documentación](https://34-26-167-167.sslip.io/docs)
 
@@ -295,6 +298,24 @@ decodifica los JPEG ya reducidos y rechaza imágenes de más de 60 megapíxeles
 leyendo solo la cabecera. Cada revisor tiene cupos de facturas, páginas, peso y
 preguntas por día que el admin ajusta en el panel de administración.
 
+### Proveedores unificados y categorías sin llamada extra
+
+El OCR y el modelo escriben el mismo proveedor de varias formas: sin acentos,
+con o sin "S.A. de C.V.", con una letra mal leída. Contados por separado, el
+"proveedor principal" del panel mentía. Cada nombre se reduce a una clave
+(minúsculas, sin acentos, sin sufijo legal) y se compara con trigramas de
+`pg_trgm` contra los nombres ya unificados **del mismo dueño**; desde 0.6 de
+similitud es el mismo proveedor ("ferreteria el constructor" /
+"ferretena el constructor": 0.76), por debajo no ("super selectos" /
+"super repuestos": 0.36). Se muestra la variante con acentos, porque el OCR los
+pierde pero casi nunca los inventa. El nombre leído se conserva aparte.
+
+La categoría (11 fijas: alimentos, combustible, servicios básicos…) sale de la
+misma llamada de extracción, así que no cuesta una llamada más. Las facturas
+anteriores se clasifican con un script: palabras clave primero y el modelo, en
+lotes de 40, solo para lo que queda. Una persona puede cambiarla desde la
+factura.
+
 ### Un Excel que se recalcula solo
 
 `GET /invoices/export.xlsx` arma cinco hojas con XlsxWriter: resumen con
@@ -328,6 +349,8 @@ lugar de una estimación, que es la primera pregunta de quien firma el cheque.
 | `POST` | `/analyst/ask` | Analista: tool use sobre consultas SQL fijas, por etapas (NDJSON) |
 | `GET` | `/dashboard/overview` | Todo lo que dibuja el panel, filtrado por quien mira |
 | `GET` | `/invoices/export.xlsx` | Excel con resumen, gráficos, facturas, totales y detalle |
+| `GET` | `/invoices/categories` | Las categorías de gasto |
+| `PUT` | `/documents/{id}/category` | Cambiar la categoría de una factura |
 | `GET` | `/invoices/summary` | Agregados SQL sobre las facturas visibles |
 | `GET` | `/invoices/vendors` | Proveedores deduplicados |
 | `GET` | `/stats/cost` | Costo, latencia y volumen de llamadas |

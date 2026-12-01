@@ -59,6 +59,21 @@
   /* Segundo tono solo para degradados: un indigo que hace brillar al
      cobalto sin ensuciarlo. El amarillo no se lee como letra. */
   --indigo: #6a4cf0;
+
+  /* Categorias de gasto. Paleta categorica propia: tonos medios que se leen
+     sobre el papel, sin amarillo (es del resaltador) ni el rojo de error. */
+  --cat-alimentos: #3d8b47;
+  --cat-combustible: #d0652f;
+  --cat-servicios: #0f86b3;
+  --cat-salud: #d0456a;
+  --cat-oficina: #6a4cf0;
+  --cat-mantenimiento: #8d6234;
+  --cat-tecnologia: #2b4bd8;
+  --cat-restaurantes: #b23f9e;
+  --cat-profesionales: #13857a;
+  --cat-hogar: #7c8b2a;
+  --cat-otros: #6b7286;
+  --cat-sin-categoria: #a3a7b3;
 }
 
 /* No es el claro invertido: los acentos se aclaran para sostener el
@@ -96,6 +111,20 @@
   --aurora-opacidad: 0.28;
   --halo: color-mix(in oklab, #7d93ff 18%, transparent);
   --indigo: #b29cff;
+
+  /* De noche las categorias suben de luz para sostener el contraste. */
+  --cat-alimentos: #6cc777;
+  --cat-combustible: #f39462;
+  --cat-servicios: #4cc0ea;
+  --cat-salud: #f4809c;
+  --cat-oficina: #ab97ff;
+  --cat-mantenimiento: #cfa071;
+  --cat-tecnologia: #7d93ff;
+  --cat-restaurantes: #e683d3;
+  --cat-profesionales: #44c7b8;
+  --cat-hogar: #b9c95a;
+  --cat-otros: #9aa1b8;
+  --cat-sin-categoria: #5d6478;
 }
 
 @theme inline {
@@ -411,6 +440,17 @@
   }
 }
 
+/* Mapa de proveedores: cada rectangulo crece desde su esquina. */
+.mosaico-entra {
+  animation: mosaico-entra 0.6s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@keyframes mosaico-entra {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+}
+
 /* --- Cambio de tema: un circulo que crece desde el boton --- */
 ::view-transition-old(root),
 ::view-transition-new(root) {
@@ -450,7 +490,8 @@
   .destello::after,
   .escaneando::after,
   .flotar,
-  .icono-tema {
+  .icono-tema,
+  .mosaico-entra {
     animation: none !important;
   }
   .marcatextos {

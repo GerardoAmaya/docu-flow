@@ -4,16 +4,18 @@
  * Panel: como va la lectura de facturas, de un vistazo.
  *
  * Arriba cuatro cifras con su cambio; despues el dinero (por mes, por
- * proveedor), luego la calidad (que tanto confiar en lo leido y donde
- * interviene una persona) y al final el costo, solo para admins.
+ * categoria, por dia y por proveedor). Lo tecnico va al final y plegado: la
+ * calidad de la lectura y el costo del modelo, este solo para admins.
  *
  * Todo sale de una sola llamada ya filtrada por el servidor segun quien
  * mira: aqui no se decide que datos ve cada rol, solo como se muestran.
  */
 import {
   ArrowRight,
+  CircleDollarSign,
   FileStack,
   FileUp,
+  Gauge,
   RotateCw,
   ScanSearch,
   ShieldCheck,
@@ -33,15 +35,18 @@ import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
 import { Analyst } from "./Analyst";
+import { CategoryChart } from "./CategoryChart";
 import { ConfidenceChart } from "./ConfidenceChart";
 import { CostPanel } from "./CostPanel";
 import { FieldReviewChart } from "./FieldReviewChart";
+import { Fold } from "./Fold";
 import { change, longMonth, shortMonth } from "./format";
 import { KpiCard } from "./KpiCard";
 import { MonthlyChart } from "./MonthlyChart";
 import { OcrQualityChart } from "./OcrQualityChart";
 import { StatusDonut } from "./StatusDonut";
-import { VendorsChart } from "./VendorsChart";
+import { SpendCalendar } from "./SpendCalendar";
+import { VendorTreemap } from "./VendorTreemap";
 
 const SCOPE: Record<DashboardScope, { label: string; icon: typeof Users }> = {
   all: { label: "Todas las cuentas", icon: Users },
@@ -182,6 +187,13 @@ function Content({ data, showCost }: { data: DashboardOverview; showCost: boolea
   const d = data.documents;
   const r = data.review;
   const missing = data.fields.reduce((n, f) => n + f.missing, 0);
+  const qualitySummary = [
+    `${Math.round(kpis.straight * 100)} % pasan sin revisión`,
+    data.ocr.avg_confidence != null ? `OCR ${Math.round(data.ocr.avg_confidence)} % de confianza` : null,
+    `${r.corrected_fields} ${r.corrected_fields === 1 ? "campo corregido" : "campos corregidos"}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <>
@@ -259,38 +271,53 @@ function Content({ data, showCost }: { data: DashboardOverview; showCost: boolea
       </div>
 
       <div className="mt-4 grid gap-4">
-        <VendorsChart
-          data={data.vendors}
-          grandTotal={data.invoices.total_sum}
-          currency={currency}
-          index={0}
-        />
+        <CategoryChart data={data.categories} currency={currency} index={0} />
+        <SpendCalendar days={data.daily} end={data.daily_end} currency={currency} index={1} />
+        <VendorTreemap tiles={data.vendor_map} rest={data.vendor_rest} currency={currency} index={2} />
       </div>
 
-      <h2 className="mt-12 text-lg font-semibold tracking-tight">Calidad de la lectura</h2>
-      <p className="mt-1 text-sm text-muted-foreground">
-        Dónde acierta el modelo, dónde duda y dónde se equivoca.
-      </p>
-      <div className="mt-4 grid gap-4 lg:grid-cols-2">
-        <FieldReviewChart fields={data.fields} index={0} />
-        <div className="grid gap-4">
-          <ConfidenceChart
-            buckets={r.confidence_histogram}
-            threshold={r.threshold}
-            missing={missing}
-            index={1}
-          />
-          <OcrQualityChart ocr={data.ocr} documents={d} index={2} />
+      {/* Lo tecnico va plegado: a quien mira su gasto no le hace falta, y a
+          quien evalua el sistema le basta un clic. */}
+      <Fold
+        id="calidad"
+        icon={Gauge}
+        className="mt-10"
+        title="Calidad de la lectura"
+        summary={qualitySummary}
+      >
+        <p className="px-1 pb-3 text-sm text-muted-foreground">
+          Dónde acierta el modelo, dónde duda y dónde se equivoca.
+        </p>
+        <div className="grid gap-4 lg:grid-cols-2">
+          <FieldReviewChart fields={data.fields} index={0} />
+          <div className="grid gap-4">
+            <ConfidenceChart
+              buckets={r.confidence_histogram}
+              threshold={r.threshold}
+              missing={missing}
+              index={1}
+            />
+            <OcrQualityChart ocr={data.ocr} documents={d} index={2} />
+          </div>
         </div>
-      </div>
+      </Fold>
 
       {showCost && data.cost && (
-        <div className="mt-12">
+        <Fold
+          id="costo"
+          icon={CircleDollarSign}
+          title="Costo de la IA"
+          summary={`${usd(data.cost.total_cost_usd, 2)} en total · ${usd(data.cost.cost_per_document_usd, 4)} por factura · solo lo ven admins`}
+        >
           <CostPanel cost={data.cost} index={0} />
-        </div>
+        </Fold>
       )}
     </>
   );
+}
+
+function usd(value: number, decimals: number): string {
+  return `US$${value.toFixed(decimals)}`;
 }
 
 function PanelSkeleton({ showCost }: { showCost: boolean }) {

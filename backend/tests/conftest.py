@@ -30,7 +30,13 @@ def database_url() -> str:
 
 @pytest.fixture(scope="session")
 def engine():
-    engine = create_engine(database_url(), pool_pre_ping=True)
+    # Sin sentencias preparadas: cada prueba borra y recrea el esquema, y una
+    # sentencia preparada en una conexion del pool guarda el OID del ENUM
+    # viejo ("cache lookup failed for type"). psycopg prepara una consulta
+    # despues de repetirla cinco veces en la misma conexion.
+    engine = create_engine(
+        database_url(), pool_pre_ping=True, connect_args={"prepare_threshold": None}
+    )
     with engine.connect() as connection:
         connection.execute(text("SELECT 1"))
     yield engine

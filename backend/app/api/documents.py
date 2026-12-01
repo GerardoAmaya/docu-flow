@@ -14,7 +14,7 @@ from app.core.auth import CurrentUser, require
 from app.core.db import get_db
 from app.core.permissions import Permission, Role
 from app.core.scope import scope_for, visible_document
-from app.models import Document, DocumentStatus, User
+from app.models import Document, DocumentStatus, Invoice, User
 from app.schemas import DocumentList, DocumentSummary, UploadResponse
 from app.services.storage import (
     FileTooLarge,
@@ -140,8 +140,9 @@ def list_documents(
     total = db.scalar(select(func.count()).select_from(Document).where(*conditions)) or 0
 
     rows = db.execute(
-        select(Document, User.email)
+        select(Document, User.email, Invoice.category, _vendor_column())
         .outerjoin(User, User.id == Document.owner_id)
+        .outerjoin(Invoice, Invoice.document_id == Document.id)
         .where(*conditions)
         .order_by(Document.uploaded_at.desc())
         .limit(limit)
@@ -150,8 +151,9 @@ def list_documents(
 
     is_admin = user.role == Role.admin.value
     items = []
-    for document, owner_email in rows:
+    for document, owner_email, category, vendor in rows:
         item = DocumentSummary.model_validate(document)
+        item.category, item.vendor = category, vendor
         if is_admin and document.owner_id != user.id:
             item.owner_email = owner_email
         items.append(item)
@@ -163,7 +165,19 @@ def list_documents(
 def get_document(
     document_id: uuid.UUID, user: CurrentUser, db: Session = Depends(get_db)
 ) -> DocumentSummary:
-    return DocumentSummary.model_validate(visible_document(db, user, document_id))
+    document = visible_document(db, user, document_id)
+    item = DocumentSummary.model_validate(document)
+    row = db.execute(
+        select(Invoice.category, _vendor_column()).where(Invoice.document_id == document.id)
+    ).first()
+    if row is not None:
+        item.category, item.vendor = row
+    return item
+
+
+def _vendor_column():
+    """El proveedor que se muestra: el canonico o, si aun no hay, el leido."""
+    return func.coalesce(Invoice.vendor_canonical, Invoice.vendor_name).label("vendor")
 
 
 @router.delete("/{document_id}")

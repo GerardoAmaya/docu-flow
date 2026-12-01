@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 from app.core.config import settings
 from app.models import DocumentStatus
+from app.services import categories
 
 
 class DocumentSummary(BaseModel):
@@ -27,6 +28,10 @@ class DocumentSummary(BaseModel):
     # Solo para admins, y solo si el documento es de otra persona: el demo
     # es publico y no tiene por que ver correos.
     owner_email: str | None = None
+    # De la factura, si ya se extrajo: categoria (clave) y proveedor (el
+    # nombre canonico o, si no hay, el leido).
+    category: str | None = None
+    vendor: str | None = None
 
 
 class UploadResponse(BaseModel):
@@ -92,6 +97,28 @@ class InvoiceDetail(BaseModel):
     tax_amount: float | None = None
     total: float | None = None
     line_items: list[dict] | None = None
+    # Nombre bajo el que se agrupan las variantes del proveedor.
+    vendor_canonical: str | None = None
+    category: str | None = None
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def category_label(self) -> str | None:
+        return categories.label(self.category)
+
+
+class CategoryUpdate(BaseModel):
+    category: str = Field(description="Clave de la categoria, ver GET /invoices/categories.")
+
+
+class CategoryOut(BaseModel):
+    category: str
+    category_label: str
+
+
+class CategoryOption(BaseModel):
+    key: str
+    label: str
 
 
 class FieldDetail(BaseModel):

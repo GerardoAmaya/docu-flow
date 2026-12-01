@@ -43,6 +43,41 @@ export interface VendorPoint {
   total_sum: number;
 }
 
+export interface DayPoint {
+  day: string; // "2026-03-14"
+  invoice_count: number;
+  total_sum: number;
+}
+
+export interface TileInvoice {
+  document_id: string;
+  invoice_number: string | null;
+  issue_date: string | null;
+  total: number | null;
+}
+
+export interface VendorTile {
+  vendor_name: string;
+  invoice_count: number;
+  total_sum: number;
+  invoices: TileInvoice[];
+  // Cuantos nombres distintos se unificaron en este proveedor.
+  variants?: number;
+}
+
+export interface CategoryPoint {
+  category: string; // "alimentos" o "sin_categoria"
+  label: string;
+  invoice_count: number;
+  total_sum: number;
+}
+
+export interface VendorRest {
+  vendors: number;
+  invoice_count: number;
+  total_sum: number;
+}
+
 export interface FieldStats {
   field_name: string;
   extracted: number;
@@ -120,6 +155,12 @@ export interface DashboardOverview {
   invoices: InvoiceStats;
   monthly: MonthPoint[];
   vendors: VendorPoint[];
+  daily: DayPoint[];
+  daily_end: string; // "2026-07-25"
+  vendor_map: VendorTile[];
+  vendor_rest: VendorRest | null;
+  // Ordenadas por total, de mayor a menor. Puede faltar en servidores viejos.
+  categories?: CategoryPoint[];
   fields: FieldStats[];
   review: ReviewStats;
   ocr: OcrStats;

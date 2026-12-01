@@ -22,6 +22,7 @@ import { useSearchParams } from "next/navigation";
 import { Suspense, use, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
+import { CategoryPicker } from "@/components/docs/CategoryPicker";
 import { DeleteDocument } from "@/components/docs/DeleteDocument";
 import { PageViewer } from "@/components/docs/PageViewer";
 import { ConfidenceBar, FileGlyph, StatusPill } from "@/components/docs/Status";
@@ -32,6 +33,7 @@ import {
   DocumentSummary,
   ExtractedFieldData,
   FIELD_LABELS,
+  InvoiceDetail,
   NUMERIC_FIELDS,
   PageSummary,
   api,
@@ -62,6 +64,8 @@ function Review({ id }: { id: string }) {
   const [document, setDocument] = useState<DocumentSummary | null>(null);
   const [pages, setPages] = useState<PageSummary[]>([]);
   const [fields, setFields] = useState<ExtractedFieldData[]>([]);
+  // La factura extraida; null si todavia no hay (documento en proceso o fallido).
+  const [invoice, setInvoice] = useState<InvoiceDetail | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState<string | null>(null);
@@ -78,11 +82,14 @@ function Review({ id }: { id: string }) {
     let cancelled = false;
     (async () => {
       try {
-        const [doc, pageList, fieldList] = await Promise.all([
+        const [doc, pageList, fieldList, inv] = await Promise.all([
           api.getDocument(id), api.listPages(id), api.listFields(id),
+          // Sin factura no hay categoria que mostrar; no es un error de la pagina.
+          api.getInvoice(id).catch(() => null),
         ]);
         if (cancelled) return;
         setDocument(doc);
+        setInvoice(inv);
         setPages(pageList.items);
         setFields(fieldList.items);
         setSelected(fieldList.items.find((f) => f.needs_review)?.id ?? null);
@@ -193,8 +200,33 @@ function Review({ id }: { id: string }) {
 
       <header className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-3">
         {document && <FileGlyph mime={document.mime_type} className="size-11" />}
-        <div className="min-w-0 flex-1">
+        {/* En el telefono el titulo toma la fila entera junto al icono; el
+            estado y las acciones bajan a la siguiente. */}
+        <div className="min-w-0 flex-1 max-sm:basis-[calc(100%-3.75rem)]">
           <h1 className="truncate text-2xl font-semibold tracking-[-0.02em]">{document?.filename}</h1>
+          {invoice && (
+            <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+              <CategoryPicker
+                documentId={id}
+                category={invoice.category ?? null}
+                label={invoice.category_label ?? null}
+                editable={can("correct") || isDemo}
+                simulated={!can("correct")}
+                onChange={(category, label) =>
+                  setInvoice((prev) => (prev ? { ...prev, category, category_label: label } : prev))
+                }
+              />
+              {invoice.vendor_canonical && invoice.vendor_canonical !== invoice.vendor_name && (
+                <span
+                  className="min-w-0 truncate text-xs text-muted-foreground"
+                  title="Así se agrupa este proveedor en el Panel y los reportes."
+                >
+                  Proveedor agrupado como{" "}
+                  <span className="font-medium text-foreground">{invoice.vendor_canonical}</span>
+                </span>
+              )}
+            </div>
+          )}
           <p className="mt-0.5 text-sm text-muted-foreground">
             {pending > 0
               ? `${pending} ${pending === 1 ? "campo espera" : "campos esperan"} tu confirmación`

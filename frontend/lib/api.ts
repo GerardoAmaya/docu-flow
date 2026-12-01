@@ -25,6 +25,29 @@ export interface DocumentSummary {
   error_message: string | null;
   // Solo llega a un admin, y solo en documentos de otra persona.
   owner_email?: string | null;
+  // Categoria de gasto y proveedor unificado de su factura, si ya la tiene.
+  category?: string | null;
+  vendor?: string | null;
+}
+
+export interface InvoiceDetail {
+  id: string;
+  document_id: string;
+  vendor_name: string | null;
+  vendor_tax_id: string | null;
+  buyer_name: string | null;
+  buyer_tax_id: string | null;
+  invoice_number: string | null;
+  issue_date: string | null;
+  due_date: string | null;
+  currency: string | null;
+  subtotal: number | null;
+  tax_amount: number | null;
+  total: number | null;
+  category?: string | null;
+  category_label?: string | null;
+  // El nombre con el que se agrupa el proveedor en reportes.
+  vendor_canonical?: string | null;
 }
 
 export interface BBox {
@@ -270,6 +293,15 @@ export const api = {
   // Solo admin. Borra el documento, sus paginas y su indice.
   deleteDocument: (id: string) =>
     request<{ deleted: number; freed_bytes: number }>(`/documents/${id}`, { method: "DELETE" }),
+
+  // 404 si todavia no se extrajo la factura.
+  getInvoice: (id: string) => request<InvoiceDetail>(`/documents/${id}/invoice`),
+
+  setCategory: (id: string, category: string) =>
+    request<{ category: string; category_label: string }>(`/documents/${id}/category`, {
+      method: "PUT",
+      body: JSON.stringify({ category }),
+    }),
 
   reprocess: (id: string) =>
     request<DocumentSummary>(`/documents/${id}/reprocess`, { method: "POST" }),

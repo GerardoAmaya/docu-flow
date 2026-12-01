@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session
 from app.core import progress
 from app.core.config import settings
 from app.core.scope import Scope
+from app.services import categories
 from app.services.language import language_instruction
 from app.services.llm import LLMClient
 
@@ -49,7 +50,10 @@ How to work:
   can go in the same turn.
 - Dates are ISO (YYYY-MM-DD). "Este año", "el mes pasado" etc. are relative
   to the date given in the user's message.
-- Vendor filters are fuzzy: OCR may misspell names.
+- Vendor filters are fuzzy: OCR may misspell names. Vendor names in results
+  are already unified (spelling variants of one vendor count as one).
+- Every invoice has a spending category (or none yet: "Sin clasificar").
+  Use `categoria` to filter and totales_por_categoria for "en que gasto mas".
 - Some invoices may lack a total or a date (OCR could not read it). When a
   result says so (with_total < count, or undated invoices), mention it
   briefly: a total over 9 of 12 invoices is not the total.
@@ -76,6 +80,13 @@ def _tools() -> list[dict]:
         "type": "string",
         "description": "Vendor name or part of it. Fuzzy match (tolerates OCR typos).",
     }
+    category_prop = {
+        "type": "string",
+        "enum": [*categories.CATEGORIES, categories.UNCLASSIFIED],
+        "description": "Spending category key. "
+        + "; ".join(f"{k} = {v}" for k, v in categories.CATEGORIES.items())
+        + f"; {categories.UNCLASSIFIED} = not classified yet.",
+    }
     return [
         {
             "name": "resumen",
@@ -92,6 +103,7 @@ def _tools() -> list[dict]:
                     "desde": date_prop,
                     "hasta": date_prop,
                     "proveedor": vendor_prop,
+                    "categoria": category_prop,
                 },
                 "additionalProperties": False,
             },
@@ -109,6 +121,7 @@ def _tools() -> list[dict]:
                     "desde": date_prop,
                     "hasta": date_prop,
                     "proveedor": vendor_prop,
+                    "categoria": category_prop,
                 },
                 "additionalProperties": False,
             },
@@ -116,15 +129,16 @@ def _tools() -> list[dict]:
         {
             "name": "totales_por_proveedor",
             "description": (
-                "Totals grouped by vendor (as read by OCR): invoice count, sum of totals, "
-                "share of the overall total. Use for 'proveedor principal', ranking vendors, "
-                "concentration of spend."
+                "Totals grouped by vendor (spelling variants unified): invoice count, sum "
+                "of totals, share of the overall total. Use for 'proveedor principal', "
+                "ranking vendors, concentration of spend."
             ),
             "input_schema": {
                 "type": "object",
                 "properties": {
                     "desde": date_prop,
                     "hasta": date_prop,
+                    "categoria": category_prop,
                     "orden": {"type": "string", "enum": ["total", "cantidad"]},
                     "limite": {"type": "integer", "minimum": 1, "maximum": 20},
                 },
@@ -142,6 +156,7 @@ def _tools() -> list[dict]:
                 "type": "object",
                 "properties": {
                     "proveedor": vendor_prop,
+                    "categoria": category_prop,
                     "desde": date_prop,
                     "hasta": date_prop,
                     "monto_min": {"type": "number"},
@@ -155,6 +170,23 @@ def _tools() -> list[dict]:
                         "enum": ["total_desc", "total_asc", "fecha_desc", "fecha_asc"],
                     },
                     "limite": {"type": "integer", "minimum": 1, "maximum": 15},
+                },
+                "additionalProperties": False,
+            },
+        },
+        {
+            "name": "totales_por_categoria",
+            "description": (
+                "Totals grouped by spending category (Alimentos, Combustible, Servicios "
+                "basicos...): invoice count, sum of totals, share of the overall total. "
+                "Use for 'en que gasto mas', 'cuanto en farmacia', spend breakdown."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "desde": date_prop,
+                    "hasta": date_prop,
+                    "proveedor": vendor_prop,
                 },
                 "additionalProperties": False,
             },
@@ -180,6 +212,7 @@ TOOL_LABELS = {
     "resumen": "Sumando las facturas",
     "totales_por_mes": "Agrupando por mes",
     "totales_por_proveedor": "Agrupando por proveedor",
+    "totales_por_categoria": "Agrupando por categoría",
     "buscar_facturas": "Buscando facturas",
     "estado_revision": "Revisando pendientes",
 }
@@ -211,8 +244,32 @@ STATUS_LABELS = {
 }
 
 
+# El proveedor agrupado: variantes de un mismo nombre unidas (vendors.py).
+VENDOR = "COALESCE(i.vendor_canonical, i.vendor_name)"
+
+
 class ToolInputError(ValueError):
     pass
+
+
+def _category(value) -> str | None:
+    """Clave de categoria; acepta tambien el nombre ("Salud y farmacia")."""
+    if value in (None, ""):
+        return None
+    text = str(value).strip()
+    if text in categories.CATEGORIES or text == categories.UNCLASSIFIED:
+        return text
+    for key, label in categories.CATEGORIES.items():
+        if text.casefold() == label.casefold():
+            return key
+    raise ToolInputError(
+        f"Categoria desconocida: {text!r}. Usa una de: "
+        + ", ".join([*categories.CATEGORIES, categories.UNCLASSIFIED])
+    )
+
+
+def _category_label(key: str | None) -> str:
+    return categories.label(key or categories.UNCLASSIFIED) or str(key)
 
 
 def _date(value) -> date | None:
@@ -250,12 +307,20 @@ class Queries:
             params["hasta"] = h
         if vendor and (p := (args.get("proveedor") or "").strip()):
             # ILIKE para "Pipil" dentro del nombre; trigramas para "Pipi1".
+            # Contra el canonico y contra lo leido: cualquiera de las dos
+            # formas encuentra al proveedor entero.
             clauses.append(
-                "(i.vendor_name ILIKE :vendor_like"
-                " OR similarity(i.vendor_name, :vendor) > 0.3)"
+                f"({VENDOR} ILIKE :vendor_like OR i.vendor_name ILIKE :vendor_like"
+                f" OR similarity({VENDOR}, :vendor) > 0.3)"
             )
             params["vendor"] = p[:120]
             params["vendor_like"] = f"%{p[:120]}%"
+        if category := _category(args.get("categoria")):
+            if category == categories.UNCLASSIFIED:
+                clauses.append("i.category IS NULL")
+            else:
+                clauses.append("i.category = :categoria")
+                params["categoria"] = category
         return " AND ".join(clauses), params
 
     def _currency(self) -> str:
@@ -363,14 +428,15 @@ class Queries:
         params["limit"] = max(1, min(int(args.get("limite") or 10), 20))
         rows = self.db.execute(
             sql_text(f"""
-                SELECT i.vendor_name,
+                SELECT {VENDOR} AS vendor_name,
                        COUNT(*) AS invoice_count,
+                       COUNT(DISTINCT i.vendor_name) AS variants,
                        COALESCE(SUM(i.total), 0) AS total_sum,
                        COALESCE(SUM(i.total), 0)
                          / NULLIF(SUM(SUM(i.total)) OVER (), 0) AS share
                 FROM invoices i JOIN documents d ON d.id = i.document_id
                 WHERE {where} AND i.vendor_name IS NOT NULL
-                GROUP BY i.vendor_name
+                GROUP BY 1
                 ORDER BY {order}
                 LIMIT :limit
             """),
@@ -381,6 +447,7 @@ class Queries:
                 {
                     "vendor_name": r.vendor_name,
                     "invoice_count": r.invoice_count,
+                    "spelling_variants": r.variants,
                     "total_sum": _num(r.total_sum),
                     "share_of_total": round(float(r.share), 4)
                     if r.share is not None
@@ -388,9 +455,40 @@ class Queries:
                 }
                 for r in rows
             ],
-            "note": (
-                "Vendor names are as read by OCR; near-identical names may be the same vendor."
-            ),
+            "note": "Spelling variants of the same vendor are already counted together.",
+            "currency": self._currency(),
+        }
+
+    def tool_totales_por_categoria(self, args: dict) -> dict:
+        where, params = self._filters(args)
+        rows = self.db.execute(
+            sql_text(f"""
+                SELECT i.category,
+                       COUNT(*) AS invoice_count,
+                       COUNT(i.total) AS with_total,
+                       COALESCE(SUM(i.total), 0) AS total_sum,
+                       COALESCE(SUM(i.total), 0)
+                         / NULLIF(SUM(SUM(i.total)) OVER (), 0) AS share
+                FROM invoices i JOIN documents d ON d.id = i.document_id
+                WHERE {where}
+                GROUP BY i.category
+                ORDER BY SUM(i.total) DESC NULLS LAST, COUNT(*) DESC
+            """),
+            params,
+        ).all()
+        return {
+            "categories": [
+                {
+                    "category": _category_label(r.category),
+                    "invoice_count": r.invoice_count,
+                    "with_total": r.with_total,
+                    "total_sum": _num(r.total_sum),
+                    "share_of_total": round(float(r.share), 4)
+                    if r.share is not None
+                    else None,
+                }
+                for r in rows
+            ],
             "currency": self._currency(),
         }
 
@@ -414,8 +512,8 @@ class Queries:
         rows = self.db.execute(
             sql_text(f"""
                 SELECT d.id AS document_id, d.filename, d.status,
-                       i.vendor_name, i.invoice_number, i.issue_date,
-                       i.total, i.tax_amount, i.currency
+                       {VENDOR} AS vendor_name, i.invoice_number, i.issue_date,
+                       i.total, i.tax_amount, i.currency, i.category
                 FROM invoices i JOIN documents d ON d.id = i.document_id
                 WHERE {where}
                 ORDER BY {order}
@@ -434,6 +532,7 @@ class Queries:
                     "total": _num(r.total),
                     "tax": _num(r.tax_amount),
                     "currency": r.currency or "USD",
+                    "category": _category_label(r.category),
                     "needs_review": str(r.status) == "needs_review",
                 }
                 for r in rows

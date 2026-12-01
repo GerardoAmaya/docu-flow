@@ -20,6 +20,7 @@ from dateutil import parser as date_parser
 from pydantic import BaseModel, Field, field_validator
 
 from app.core.config import settings
+from app.services import categories
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +88,14 @@ class InvoiceExtraction(BaseModel):
     tax_amount: ExtractedValue = ExtractedValue()
     total: ExtractedValue = ExtractedValue()
     line_items: list[LineItem] = Field(default_factory=list)
+    # Categoria de gasto, en la misma llamada. Clave fuera de la lista o
+    # ausente: "otros". No pasa por revision humana: se cambia desde la UI.
+    category: str = categories.DEFAULT_CATEGORY
+
+    @field_validator("category", mode="before")
+    @classmethod
+    def known_category(cls, v):
+        return categories.coerce(v)
 
 
 @dataclass
@@ -119,7 +128,8 @@ class GroundedField:
         return self.confidence < settings.field_review_threshold
 
 
-SYSTEM_PROMPT = """You extract structured data from OCR'd invoices and receipts.
+SYSTEM_PROMPT = (
+    """You extract structured data from OCR'd invoices and receipts.
 
 Rules you must follow:
 - Return ONLY a JSON object. No prose, no markdown fences.
@@ -135,6 +145,11 @@ Rules you must follow:
 - Dates: ISO format YYYY-MM-DD.
 - `confidence` reflects how certain you are that you read the field correctly,
   from 0.0 to 1.0.
+- `category`: the spending category, from the vendor and the line items. Exactly
+  one of these keys (use "otros" when unsure):
+"""
+    + categories.CATEGORY_PROMPT
+    + """
 
 Schema:
 {
@@ -143,8 +158,10 @@ Schema:
   "invoice_number": {...}, "issue_date": {...}, "due_date": {...},
   "currency":       {...}, "subtotal":   {...}, "tax_amount": {...},
   "total":          {...},
-  "line_items": [{"description": str, "quantity": num, "unit_price": num, "amount": num}]
+  "line_items": [{"description": str, "quantity": num, "unit_price": num, "amount": num}],
+  "category": str
 }"""
+)
 
 
 def build_prompt(pages: list[tuple[int, str]]) -> str:
@@ -420,4 +437,11 @@ def heuristic_extraction(pages: list[tuple[int, str]]) -> dict:
             "confidence": 0.45,
         }
 
+    # Sin modelo, la categoria sale de palabras clave: primero el proveedor
+    # (la primera linea), luego todo el texto.
+    result["category"] = (
+        categories.guess(first_line)
+        or categories.guess(None, [{"description": text}])
+        or categories.DEFAULT_CATEGORY
+    )
     return result

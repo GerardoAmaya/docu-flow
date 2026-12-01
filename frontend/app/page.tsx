@@ -34,9 +34,18 @@ import {
   StatusPill,
   ago,
 } from "@/components/docs/Status";
+import { CategoryChip } from "@/components/docs/CategoryPicker";
 import { ExportButton } from "@/components/ExportButton";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectSeparator,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
@@ -49,6 +58,7 @@ import {
   extraApi,
   handleUnauthorized,
 } from "@/lib/api";
+import { CATEGORIES, categoryMeta, UNCATEGORIZED } from "@/lib/categories";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
@@ -65,6 +75,11 @@ const FILTERS: { value: Filter; label: string; match: (d: DocumentSummary) => bo
   { value: "failed", label: "Fallidas", match: (d) => d.status === "failed" },
 ];
 
+// Tiene factura extraida (o deberia): solo esas pueden estar "sin clasificar".
+function isInvoice(d: DocumentSummary): boolean {
+  return d.status === "completed" || d.status === "needs_review";
+}
+
 export default function HomePage() {
   const { can, profile, isDemo, refresh: refreshSession } = useSession();
   const still = useReducedMotion();
@@ -78,6 +93,8 @@ export default function HomePage() {
   const [dragging, setDragging] = useState(false);
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
+  // "all" o la clave de una categoria; "sin_categoria" = facturas sin clasificar.
+  const [category, setCategory] = useState("all");
   const [page, setPage] = useState(1);
 
   const refresh = useCallback(async () => {
@@ -227,15 +244,31 @@ export default function HomePage() {
   const matching = useMemo(() => {
     const q = normalize(query.trim());
     const byStatus = FILTERS.find((f) => f.value === filter)!.match;
-    return documents.filter((d) => byStatus(d) && (!q || normalize(d.filename).includes(q)));
-  }, [documents, filter, query]);
+    // La busqueda tambien encuentra por proveedor y por categoria.
+    const haystack = (d: DocumentSummary) =>
+      normalize(
+        [d.filename, d.vendor ?? "", d.category ? categoryMeta(d.category).label : ""].join(" "),
+      );
+    const byCategory = (d: DocumentSummary) =>
+      category === "all" ||
+      (category === UNCATEGORIZED ? isInvoice(d) && !d.category : d.category === category);
+    return documents.filter((d) => byStatus(d) && byCategory(d) && (!q || haystack(d).includes(q)));
+  }, [documents, filter, query, category]);
+  // Solo se ofrecen las categorias que aparecen en la lista.
+  const present = useMemo(() => {
+    const keys = new Set(documents.map((d) => d.category).filter(Boolean));
+    return {
+      categories: CATEGORIES.filter((c) => keys.has(c.key)),
+      uncategorized: documents.some((d) => isInvoice(d) && !d.category),
+    };
+  }, [documents]);
   const pageCount = Math.max(1, Math.ceil(matching.length / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount);
   const visible = matching.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
 
   // Cambiar el filtro o la busqueda vuelve a la primera pagina: quedarse en
   // la 3 de un resultado que ahora tiene una sola pagina muestra la nada.
-  useEffect(() => setPage(1), [filter, query]);
+  useEffect(() => setPage(1), [filter, query, category]);
   const firstName = profile?.display_name?.split(" ")[0];
 
   return (
@@ -379,7 +412,41 @@ export default function HomePage() {
               );
             })}
           </div>
-          <div className="relative sm:w-56">
+          <div className="flex gap-2">
+          {(present.categories.length > 0 || category !== "all") && (
+            <Select value={category} onValueChange={setCategory}>
+              <SelectTrigger
+                size="sm"
+                aria-label="Filtrar por categoría"
+                className={cn(
+                  "h-8 max-w-44 shrink-0 bg-card/70 text-xs",
+                  category !== "all" && "border-primary/50 text-foreground",
+                )}
+              >
+                <SelectValue placeholder="Categoría" />
+              </SelectTrigger>
+              <SelectContent position="popper" align="end" className="w-64">
+                <SelectItem value="all">Todas las categorías</SelectItem>
+                <SelectSeparator />
+                {present.categories.map((c) => (
+                  <SelectItem key={c.key} value={c.key}>
+                    <c.icon className="size-3.5" style={{ color: c.color }} aria-hidden />
+                    {c.label}
+                  </SelectItem>
+                ))}
+                {present.uncategorized && (
+                  <SelectItem value={UNCATEGORIZED}>
+                    {(() => {
+                      const m = categoryMeta(null);
+                      return <m.icon className="size-3.5 text-muted-foreground" aria-hidden />;
+                    })()}
+                    Sin clasificar
+                  </SelectItem>
+                )}
+              </SelectContent>
+            </Select>
+          )}
+          <div className="relative min-w-0 flex-1 sm:w-56 sm:flex-none">
             <Search
               aria-hidden
               className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
@@ -388,8 +455,8 @@ export default function HomePage() {
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Buscar por nombre"
-              aria-label="Buscar documentos por nombre de archivo"
+              placeholder="Archivo o proveedor"
+              aria-label="Buscar documentos por archivo, proveedor o categoría"
               className="h-8 bg-card/70 pr-8 pl-8 text-sm [&::-webkit-search-cancel-button]:hidden"
             />
             {query && (
@@ -402,6 +469,7 @@ export default function HomePage() {
                 <X className="size-3.5" />
               </button>
             )}
+          </div>
           </div>
           </div>
         </div>
@@ -457,7 +525,19 @@ export default function HomePage() {
                       <FileGlyph mime={doc.mime_type} />
                       <span className="min-w-0 flex-1">
                         <span className="block truncate font-medium">{doc.filename}</span>
-                        <span className="block text-xs text-muted-foreground">
+                        <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                          {doc.category && (
+                            <CategoryChip
+                              category={doc.category}
+                              compact
+                              iconOnlyOnPhone
+                              className="shrink-0 max-sm:py-0.5"
+                            />
+                          )}
+                          <span className="min-w-0 truncate">
+                          {doc.vendor ? (
+                            <span className="text-ink-soft">{doc.vendor} · </span>
+                          ) : null}
                           {doc.page_count ?? "—"} {doc.page_count === 1 ? "página" : "páginas"} ·{" "}
                           {ago(doc.uploaded_at)}
                           {doc.owner_email && (
@@ -465,6 +545,7 @@ export default function HomePage() {
                               de {doc.owner_email.split("@")[0]}
                             </span>
                           )}
+                          </span>
                         </span>
                       </span>
                       <StatusPill status={doc.status} />

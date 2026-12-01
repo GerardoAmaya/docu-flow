@@ -1,12 +1,18 @@
 """Las facturas en un Excel que se pueda entregar tal cual.
 
-Lo pide quien lleva sus cuentas o se las pasa a un contador. Cinco hojas:
+Lo pide quien lleva sus cuentas o se las pasa a un contador. Seis hojas:
 
-- Resumen: indicadores, gasto por mes, principales proveedores y estado de
-  revisión, con gráficos nativos de Excel (se pueden editar y copiar).
+- Resumen: indicadores, gasto por mes, principales proveedores, estado de
+  revisión y gasto por categoría, con gráficos nativos de Excel (se pueden
+  editar y copiar).
 - Facturas: una fila por documento, en una tabla de Excel con filtros.
-- Por mes y Por proveedor: los totales que alimentan los gráficos.
+- Por mes, Por proveedor y Por categoría: los totales que alimentan los
+  gráficos.
 - Detalle: las líneas de cada factura, si las trae.
+
+El proveedor es el nombre unificado (app/services/vendors.py): las formas
+distintas de escribir el mismo proveedor suman juntas. Lo que se leyó en
+cada factura queda en la columna "Nombre leído".
 
 Los resúmenes son fórmulas sobre la hoja Facturas: si alguien corrige un
 total en el Excel, el resumen y los gráficos se actualizan solos. Cada
@@ -38,6 +44,7 @@ from xlsxwriter.utility import xl_col_to_name, xl_rowcol_to_cell
 from app.core.config import settings
 from app.core.scope import Scope
 from app.models import Document, ExtractedField, Invoice, User
+from app.services import categories
 
 # Paleta de la app (frontend/app/globals.css): papel, tinta, cobalto y el
 # marcatextos amarillo, que solo señala lo que tiene que mirar una persona.
@@ -78,6 +85,7 @@ MESES = (
 ).split()
 
 TOP_VENDORS_CHART = 8
+TOP_CATEGORIES_CHART = 8
 # Criterios de SUMIFS: Excel trata * ? ~ como comodines y no acepta mas de
 # 255 caracteres. Para esos nombres el valor va fijo, sin formula.
 _WILDCARDS = set("*?~")
@@ -94,7 +102,10 @@ class Row:
     issue_date: date | None = None
     due_date: date | None = None
     invoice_number: str | None = None
+    # El nombre tal cual se leyo y el unificado (el que se muestra y agrupa).
     vendor_name: str | None = None
+    vendor_canonical: str | None = None
+    category: str | None = None
     vendor_tax_id: str | None = None
     buyer_name: str | None = None
     buyer_tax_id: str | None = None
@@ -103,6 +114,19 @@ class Row:
     tax_amount: float | None = None
     total: float | None = None
     line_items: list[dict] = field(default_factory=list)
+
+    @property
+    def vendor(self) -> str | None:
+        return self.vendor_canonical or self.vendor_name
+
+    @property
+    def category_label(self) -> str | None:
+        """Nombre de la categoria; "Sin clasificar" si hay factura sin categoria."""
+        if self.category:
+            return categories.label(self.category) or self.category
+        if self.vendor_name or self.total is not None:
+            return categories.UNCLASSIFIED_LABEL
+        return None
 
 
 def _num(value) -> float | None:
@@ -152,6 +176,8 @@ def load_rows(db: Session, scope: Scope, *, with_owner: bool) -> list[Row]:
             row.due_date = invoice.due_date
             row.invoice_number = _text(invoice.invoice_number)
             row.vendor_name = _text(invoice.vendor_name)
+            row.vendor_canonical = _text(invoice.vendor_canonical)
+            row.category = invoice.category
             row.vendor_tax_id = _text(invoice.vendor_tax_id)
             row.buyer_name = _text(invoice.buyer_name)
             row.buyer_tax_id = _text(invoice.buyer_tax_id)
@@ -296,18 +322,20 @@ def build_workbook(
     ws_invoices = wb.add_worksheet("Facturas")
     ws_months = wb.add_worksheet("Por mes")
     ws_vendors = wb.add_worksheet("Por proveedor")
+    ws_categories = wb.add_worksheet("Por categoría")
     has_lines = any(r.line_items for r in rows)
     ws_lines = wb.add_worksheet("Detalle") if has_lines else None
 
     ws_summary.set_tab_color(COBALTO)
     ws_invoices.set_tab_color(TINTA)
-    for ws in (ws_months, ws_vendors, ws_lines):
+    for ws in (ws_months, ws_vendors, ws_categories, ws_lines):
         if ws is not None:
             ws.set_tab_color(RESALTADOR)
 
     refs = _write_invoices(ws_invoices, rows, fmt, currency, with_owner)
     months = _write_months(ws_months, rows, fmt, currency, refs)
     vendors = _write_vendors(ws_vendors, rows, fmt, currency, refs)
+    cats = _write_categories(ws_categories, rows, fmt, currency, refs)
     if ws_lines is not None:
         _write_lines(ws_lines, rows, fmt)
     _write_summary(
@@ -319,6 +347,7 @@ def build_workbook(
         refs,
         months,
         vendors,
+        cats,
         owner_label=owner_label,
         today=today,
     )
@@ -347,6 +376,7 @@ def _write_invoices(
         ("Fecha", 12, fmt.date),
         ("N.º de factura", 20, fmt.text),
         ("Proveedor", 32, fmt.text),
+        ("Categoría", 24, fmt.text),
         ("NIT proveedor", 18, fmt.text),
         ("Cliente", 26, fmt.text),
         ("NIT cliente", 18, fmt.text),
@@ -357,6 +387,7 @@ def _write_invoices(
         ("Estado", 15, fmt.text),
         ("Campos por revisar", 11, fmt.int),
         ("Vence", 12, fmt.date),
+        ("Nombre leído", 32, fmt.muted),
         ("Archivo", 34, fmt.text),
         ("Subida", 12, fmt.date),
     ]
@@ -377,7 +408,8 @@ def _write_invoices(
         values = {
             "Fecha": r.issue_date,
             "N.º de factura": r.invoice_number,
-            "Proveedor": r.vendor_name,
+            "Proveedor": r.vendor,
+            "Categoría": r.category_label,
             "NIT proveedor": r.vendor_tax_id,
             "Cliente": r.buyer_name,
             "NIT cliente": r.buyer_tax_id,
@@ -388,6 +420,7 @@ def _write_invoices(
             "Estado": r.status,
             "Campos por revisar": r.pending_fields or None,
             "Vence": r.due_date,
+            "Nombre leído": r.vendor_name,
             "Subida": r.uploaded_at.date() if r.uploaded_at else None,
             "Dueño": r.owner,
         }
@@ -673,12 +706,12 @@ def _write_vendors(
         fmt.subtitle,
     )
 
-    # Agrupado sin distinguir mayusculas, como compara SUMIFS. Se muestra la
-    # forma mas comun del nombre.
+    # Por el nombre unificado y sin distinguir mayusculas, como compara
+    # SUMIFS. Se muestra la forma mas comun del nombre.
     groups: dict[str, list[Row]] = defaultdict(list)
     for r in rows:
-        if r.vendor_name and r.total is not None and (r.currency or currency) == currency:
-            groups[r.vendor_name.casefold()].append(r)
+        if r.vendor and r.total is not None and (r.currency or currency) == currency:
+            groups[r.vendor.casefold()].append(r)
     grand = sum(r.total or 0 for g in groups.values() for r in g)
     ordered = sorted(groups.values(), key=lambda g: sum(r.total or 0 for r in g), reverse=True)
 
@@ -703,7 +736,7 @@ def _write_vendors(
     for i, group in enumerate(ordered):
         r0 = first + i
         rx = r0 + 1
-        name = Counter(r.vendor_name for r in group).most_common(1)[0][0]
+        name = Counter(r.vendor for r in group).most_common(1)[0][0]
         tax_id = Counter(r.vendor_tax_id for r in group if r.vendor_tax_id).most_common(1)
         count = len(group)
         total = sum(r.total or 0 for r in group)
@@ -813,6 +846,148 @@ def _write_vendors(
     return VendorSummary(first=first, last=last, values=values)
 
 
+@dataclass
+class CategorySummary:
+    first: int
+    last: int
+    values: list[tuple[str, int, float]]  # categoria, facturas, total
+    # Hay al menos una factura clasificada: sin eso el grafico no dice nada.
+    classified: bool
+
+
+def _write_categories(
+    ws, rows: list[Row], fmt: Formats, currency: str, refs: InvoiceRefs
+) -> CategorySummary:
+    ws.hide_gridlines(2)
+    ws.write(0, 0, "Gasto por categoría", fmt.title)
+    ws.write(
+        1,
+        0,
+        f"En {currency}, de mayor a menor. Se recalcula si editas la hoja Facturas.",
+        fmt.subtitle,
+    )
+
+    groups: dict[str, list[Row]] = defaultdict(list)
+    for r in rows:
+        label = r.category_label
+        if label and r.total is not None and (r.currency or currency) == currency:
+            groups[label].append(r)
+    grand = sum(r.total or 0 for g in groups.values() for r in g)
+    # Mayor gasto primero; "Sin clasificar" siempre al final.
+    ordered = sorted(
+        groups.items(),
+        key=lambda kv: (
+            kv[0] == categories.UNCLASSIFIED_LABEL,
+            -sum(r.total or 0 for r in kv[1]),
+            kv[0],
+        ),
+    )
+
+    headers = ["Categoría", "Facturas", "Total", "% del gasto", "Promedio"]
+    widths = [30, 11, 16, 13, 14]
+    for i, w in enumerate(widths):
+        ws.set_column(i, i, w)
+    header_row = 3
+    first = header_row + 1
+    cur_crit = f'"{currency}"'
+    values: list[tuple[str, int, float]] = []
+    last_excel = first + max(len(ordered), 1)
+
+    for i, (name, group) in enumerate(ordered):
+        r0 = first + i
+        rx = r0 + 1
+        count = len(group)
+        total = sum(r.total or 0 for r in group)
+        values.append((name, count, total))
+        ws.write_string(r0, 0, name, fmt.text)
+        ws.write_formula(
+            r0,
+            1,
+            f'=COUNTIFS({refs.rng("Categoría")},"="&$A{rx},{refs.rng("Moneda")},{cur_crit},{refs.rng("Total")},"<>")',
+            fmt.int,
+            count,
+        )
+        ws.write_formula(
+            r0,
+            2,
+            f'=SUMIFS({refs.rng("Total")},{refs.rng("Categoría")},"="&$A{rx},{refs.rng("Moneda")},{cur_crit})',
+            fmt.money,
+            total,
+        )
+        ws.write_formula(
+            r0,
+            3,
+            f"=IFERROR(C{rx}/SUM($C${first + 1}:$C${last_excel}),0)",
+            fmt.pct,
+            total / grand if grand else 0,
+        )
+        ws.write_formula(
+            r0, 4, f"=IFERROR(C{rx}/B{rx},0)", fmt.money, total / count if count else 0
+        )
+
+    last = first + max(len(ordered), 1) - 1
+    if ordered:
+        ws.add_table(
+            header_row,
+            0,
+            last + 1,
+            len(headers) - 1,
+            {
+                "name": "PorCategoria",
+                "style": "Table Style Light 9",
+                "total_row": True,
+                "columns": [
+                    {
+                        "header": "Categoría",
+                        "total_string": "Total",
+                        "header_format": fmt.header,
+                    },
+                    {
+                        "header": "Facturas",
+                        "header_format": fmt.header,
+                        "total_function": "sum",
+                        "format": fmt.int,
+                        "total_value": sum(v[1] for v in values),
+                    },
+                    {
+                        "header": "Total",
+                        "header_format": fmt.header,
+                        "total_function": "sum",
+                        "format": fmt.money,
+                        "total_value": grand,
+                    },
+                    {"header": "% del gasto", "header_format": fmt.header, "format": fmt.pct},
+                    {"header": "Promedio", "header_format": fmt.header, "format": fmt.money},
+                ],
+            },
+        )
+        ws.conditional_format(
+            first,
+            3,
+            last,
+            3,
+            {
+                "type": "data_bar",
+                "bar_color": RESALTADOR,
+                "bar_solid": True,
+                "data_bar_2010": True,
+                "bar_no_border": True,
+                "min_type": "num",
+                "min_value": 0,
+                "max_type": "num",
+                "max_value": 1,
+            },
+        )
+        _bands(ws, first, last, len(headers) - 1, fmt)
+        ws.set_row(header_row, 24)
+        ws.freeze_panes(header_row + 1, 1)
+        ws.fit_to_pages(1, 0)
+    else:
+        ws.write(header_row, 0, "Todavía no hay facturas con total.", fmt.muted)
+    classified = any(name != categories.UNCLASSIFIED_LABEL for name, _c, _t in values)
+    return CategorySummary(first=first, last=last, values=values, classified=classified)
+
+
 def _write_lines(ws, rows: list[Row], fmt: Formats) -> None:
     columns = [
         ("Fecha", 12, fmt.date),
@@ -834,7 +1009,7 @@ def _write_lines(ws, rows: list[Row], fmt: Formats) -> None:
             amount_total += amount or 0
             vals = [
                 r.issue_date,
-                r.vendor_name,
+                r.vendor,
                 r.invoice_number,
                 _text(item.get("description")),
                 _num(item.get("quantity")),
@@ -904,6 +1079,7 @@ def _write_summary(
     refs: InvoiceRefs,
     months: MonthSummary,
     vendors: VendorSummary,
+    cats: CategorySummary,
     *,
     owner_label: str,
     today: date,
@@ -1179,8 +1355,61 @@ def _write_summary(
         dona.set_size({"width": 5 * 85, "height": 300})
         ws.insert_chart(row + 1, 8, dona, {"y_offset": 8, "object_position": 1})
 
-    # Notas al pie.
+    # Gasto por categoria: solo si hay algo clasificado. Un grafico con una
+    # sola barra de "Sin clasificar" no le dice nada a nadie.
     row = 51
+    if cats.classified:
+        n = min(TOP_CATEGORIES_CHART, len(cats.values))
+        ws.merge_range(row, 1, row, 12, "Gasto por categoría", fmt.section)
+        cat_bar = wb.add_chart({"type": "bar"})
+        cat_bar.add_series(
+            {
+                "name": f"Total ({currency})",
+                "categories": ["Por categoría", cats.first, 0, cats.first + n - 1, 0],
+                "values": ["Por categoría", cats.first, 2, cats.first + n - 1, 2],
+                "fill": {"color": COBALTO},
+                "border": {"none": True},
+                "gap": 45,
+                "points": [
+                    {"fill": {"color": RESALTADOR}, "border": {"color": ATENCION_TINTA}}
+                    if i == 0
+                    else {"fill": {"color": "#C9CCD6"}, "border": {"none": True}}
+                    if name == categories.UNCLASSIFIED_LABEL
+                    else None
+                    for i, (name, _c, _t) in enumerate(cats.values[:n])
+                ],
+                "data_labels": {
+                    "value": True,
+                    "num_format": "#,##0",
+                    "font": {"size": 8, "color": GRIS},
+                },
+            }
+        )
+        _style_chart(cat_bar, currency)
+        cat_bar.set_y_axis(
+            {
+                "reverse": True,
+                "num_font": {"color": TINTA, "size": 9},
+                "line": {"color": LINEA},
+                "major_tick_mark": "none",
+            }
+        )
+        cat_bar.set_x_axis(
+            {
+                "num_format": "#,##0",
+                "num_font": {"color": GRIS, "size": 8},
+                "major_gridlines": {"visible": True, "line": {"color": LINEA}},
+                "line": {"none": True},
+            }
+        )
+        cat_bar.set_legend({"none": True})
+        height = 60 + 30 * n
+        cat_bar.set_size({"width": width, "height": height})
+        ws.insert_chart(row + 1, 1, cat_bar, {"y_offset": 8, "object_position": 1})
+        # Filas de 20 px: deja el alto del grafico mas un respiro.
+        row += 2 + (height + 8) // 20 + 1
+
+    # Notas al pie.
     notes = [
         "Las cifras del resumen son fórmulas sobre la hoja Facturas: "
         "si corriges un dato ahí, todo se recalcula.",

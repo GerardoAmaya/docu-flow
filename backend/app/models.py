@@ -181,6 +181,9 @@ class Invoice(Base):
     )
 
     vendor_name: Mapped[str | None] = mapped_column(String(512), index=True)
+    # El mismo proveedor escrito de varias formas, unido bajo un nombre
+    # (app/services/vendors.py). vendor_name queda tal cual se leyo.
+    vendor_canonical: Mapped[str | None] = mapped_column(String(512), index=True)
     vendor_tax_id: Mapped[str | None] = mapped_column(String(64), index=True)
     buyer_name: Mapped[str | None] = mapped_column(String(512))
     buyer_tax_id: Mapped[str | None] = mapped_column(String(64))
@@ -198,6 +201,8 @@ class Invoice(Base):
     line_items: Mapped[list | None] = mapped_column(JSONB)
     # Si el origen fue un DTE (JSON de facturación electrónica) guardamos el payload.
     source_payload: Mapped[dict | None] = mapped_column(JSONB)
+    # Categoria de gasto (app/services/categories.py). NULL = sin clasificar.
+    category: Mapped[str | None] = mapped_column(String(32), index=True)
 
     document: Mapped[Document] = relationship(back_populates="invoice")
 

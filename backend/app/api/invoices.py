@@ -17,6 +17,9 @@ from app.core.scope import scope_for, visible_document
 from app.models import Document, ExtractedField, Invoice, LLMCall, User
 from app.schemas import (
     AggregateSummary,
+    CategoryOption,
+    CategoryOut,
+    CategoryUpdate,
     CostStats,
     FieldCorrection,
     FieldDetail,
@@ -28,7 +31,9 @@ from app.schemas import (
     VendorGroupList,
     VendorTotal,
 )
+from app.services import categories
 from app.services.extraction import parse_date, parse_money
+from app.services.vendors import assign_canonical
 
 router = APIRouter(tags=["invoices"])
 
@@ -59,6 +64,42 @@ def get_invoice(
             status.HTTP_404_NOT_FOUND, "No invoice extracted for this document yet."
         )
     return InvoiceDetail.model_validate(invoice)
+
+
+@router.put("/documents/{document_id}/category", response_model=CategoryOut)
+def set_category(
+    document_id: uuid.UUID,
+    body: CategoryUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(require(Permission.correct)),
+) -> CategoryOut:
+    """Cambia la categoria de gasto de una factura.
+
+    Mismo permiso que corregir un campo: el demo no lo tiene (la cuenta es
+    compartida y el cambio lo veria el siguiente visitante).
+    """
+    if body.category not in categories.CATEGORIES:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            f"Categoria desconocida: {body.category!r}.",
+        )
+    visible_document(db, user, document_id)
+    invoice = db.scalar(select(Invoice).where(Invoice.document_id == document_id))
+    if invoice is None:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "No invoice extracted for this document yet."
+        )
+    invoice.category = body.category
+    db.commit()
+    return CategoryOut(
+        category=body.category, category_label=categories.CATEGORIES[body.category]
+    )
+
+
+@router.get("/invoices/categories", response_model=list[CategoryOption])
+def list_categories(user: CurrentUser) -> list[CategoryOption]:
+    """Las categorias de gasto, en el orden en que se muestran."""
+    return [CategoryOption(key=k, label=v) for k, v in categories.CATEGORIES.items()]
 
 
 @router.get("/documents/{document_id}/fields", response_model=FieldList)
@@ -126,6 +167,12 @@ def correct_field(
                 setattr(invoice, field.field_name, parse_date(raw))
             else:
                 setattr(invoice, field.field_name, raw)
+            if field.field_name == "vendor_name":
+                # El nombre corregido puede caer en otro grupo de proveedor.
+                document = db.get(Document, field.document_id)
+                invoice.vendor_canonical = assign_canonical(
+                    db, document.owner_id if document else None, raw
+                )
 
     db.commit()
     db.refresh(field)
@@ -267,15 +314,17 @@ def invoice_summary(
         or 0
     )
 
+    # Variantes del mismo proveedor juntas (vendors.py).
+    vendor = func.coalesce(Invoice.vendor_canonical, Invoice.vendor_name)
     vendors = db.execute(
         select(
-            Invoice.vendor_name,
+            vendor,
             func.count(Invoice.id),
             func.coalesce(func.sum(Invoice.total), 0),
         )
         .join(Document, Document.id == Invoice.document_id)
         .where(Invoice.vendor_name.isnot(None), in_scope)
-        .group_by(Invoice.vendor_name)
+        .group_by(vendor)
         .order_by(func.sum(Invoice.total).desc().nulls_last())
         .limit(limit_vendors)
     ).all()

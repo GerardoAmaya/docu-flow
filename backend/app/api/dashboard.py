@@ -23,8 +23,16 @@ from app.core.config import settings
 from app.core.db import get_db
 from app.core.permissions import Role
 from app.core.scope import scope_for
+from app.services import categories as cat
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
+
+# El proveedor agrupado: el canonico (variantes unidas) o, si aun no se
+# calculo, el nombre tal cual se leyo.
+VENDOR = "COALESCE(i.vendor_canonical, i.vendor_name)"
+
+# Rectangulos del mapa de proveedores; el resto se junta en "Otros".
+TREEMAP_TILES = 14
 
 # Cubetas de confianza de OCR (0-100). La de en medio coincide con el umbral
 # por defecto (70) para que "baja calidad" se lea de un vistazo.
@@ -73,6 +81,43 @@ class MonthPoint(BaseModel):
 
 class VendorPoint(BaseModel):
     vendor_name: str
+    invoice_count: int
+    total_sum: float
+
+
+class DayPoint(BaseModel):
+    day: date
+    invoice_count: int
+    total_sum: float
+
+
+class TileInvoice(BaseModel):
+    document_id: str
+    invoice_number: str | None
+    issue_date: date | None
+    total: float | None
+
+
+class VendorTile(BaseModel):
+    vendor_name: str
+    invoice_count: int
+    total_sum: float
+    # Cuantas formas distintas de escribir el nombre se unieron aqui.
+    variants: int
+    # Las facturas mas altas de este proveedor, para abrirlas desde el mapa.
+    invoices: list[TileInvoice]
+
+
+class VendorRest(BaseModel):
+    vendors: int
+    invoice_count: int
+    total_sum: float
+
+
+class CategoryPoint(BaseModel):
+    # Clave de la lista fija, o "sin_categoria" para lo no clasificado.
+    category: str
+    label: str
     invoice_count: int
     total_sum: float
 
@@ -158,6 +203,14 @@ class DashboardOverview(BaseModel):
     invoices: InvoiceStats
     monthly: list[MonthPoint]
     vendors: list[VendorPoint]
+    # Ultimo año dia por dia (solo los dias con facturas), para el calendario.
+    daily: list[DayPoint]
+    daily_end: date
+    # Mapa de proveedores: los principales con sus facturas y el resto junto.
+    vendor_map: list[VendorTile]
+    vendor_rest: VendorRest | None
+    # Gasto por categoria, de mayor a menor.
+    categories: list[CategoryPoint]
     fields: list[FieldStats]
     review: ReviewStats
     ocr: OcrStats
@@ -257,18 +310,100 @@ def overview(
 
     top_vendors = rows(
         f"""
-        SELECT i.vendor_name AS vendor_name,
+        SELECT {VENDOR} AS vendor_name,
                COUNT(*) AS invoice_count,
                COALESCE(SUM(i.total), 0) AS total_sum
         FROM invoices i
         JOIN documents d ON d.id = i.document_id
         WHERE {where} AND i.vendor_name IS NOT NULL AND btrim(i.vendor_name) <> ''
-        GROUP BY i.vendor_name
+        GROUP BY 1
         ORDER BY SUM(i.total) DESC NULLS LAST, COUNT(*) DESC
         LIMIT :vendors
     """,
         vendors=vendors,
     )
+
+    # --- Calendario: un año hacia atras desde la misma ancla que la serie
+    # mensual, para que un lote historico tambien se vea.
+    daily_end = one(f"""
+        SELECT COALESCE(MAX(i.issue_date), CURRENT_DATE) AS last_day
+        FROM invoices i
+        JOIN documents d ON d.id = i.document_id
+        WHERE {where} AND i.issue_date <= CURRENT_DATE + 31
+    """).last_day
+    daily = rows(
+        f"""
+        SELECT i.issue_date AS day, COUNT(*) AS invoice_count,
+               COALESCE(SUM(i.total), 0) AS total_sum
+        FROM invoices i
+        JOIN documents d ON d.id = i.document_id
+        WHERE {where} AND i.issue_date > CAST(:end AS date) - 371
+          AND i.issue_date <= CAST(:end AS date)
+        GROUP BY i.issue_date
+        ORDER BY i.issue_date
+    """,
+        end=daily_end,
+    )
+
+    # --- Mapa de proveedores: por total, con sus facturas mas altas.
+    tiles = rows(
+        f"""
+        WITH v AS (
+            SELECT {VENDOR} AS vendor_name, COUNT(*) AS invoice_count,
+                   SUM(i.total) AS total_sum,
+                   COUNT(DISTINCT i.vendor_name) AS variants,
+                   ROW_NUMBER() OVER (ORDER BY SUM(i.total) DESC, COUNT(*) DESC) AS rank
+            FROM invoices i
+            JOIN documents d ON d.id = i.document_id
+            WHERE {where} AND i.total > 0
+              AND i.vendor_name IS NOT NULL AND btrim(i.vendor_name) <> ''
+            GROUP BY 1
+        )
+        SELECT v.vendor_name, v.invoice_count, v.total_sum, v.variants, v.rank,
+               (SELECT json_agg(x ORDER BY x.total DESC NULLS LAST)
+                FROM (SELECT i2.document_id::text AS document_id, i2.invoice_number,
+                             i2.issue_date, i2.total
+                      FROM invoices i2
+                      JOIN documents d ON d.id = i2.document_id
+                      WHERE {where} AND i2.total > 0
+                        AND COALESCE(i2.vendor_canonical, i2.vendor_name) = v.vendor_name
+                      ORDER BY i2.total DESC NULLS LAST
+                      LIMIT 8) x) AS invoices
+        FROM v
+        WHERE v.rank <= :tiles
+        ORDER BY v.rank
+    """,
+        tiles=TREEMAP_TILES,
+    )
+    rest = one(
+        f"""
+        SELECT COUNT(*) AS vendors, COALESCE(SUM(n), 0) AS invoice_count,
+               COALESCE(SUM(t), 0) AS total_sum
+        FROM (
+            SELECT COUNT(*) AS n, SUM(i.total) AS t,
+                   ROW_NUMBER() OVER (ORDER BY SUM(i.total) DESC, COUNT(*) DESC) AS rank
+            FROM invoices i
+            JOIN documents d ON d.id = i.document_id
+            WHERE {where} AND i.total > 0
+              AND i.vendor_name IS NOT NULL AND btrim(i.vendor_name) <> ''
+            GROUP BY {VENDOR}
+        ) v
+        WHERE v.rank > :tiles
+    """,
+        tiles=TREEMAP_TILES,
+    )
+
+    # --- Categorias de gasto. Lo no clasificado va junto, al final si empata.
+    by_category = rows(f"""
+        SELECT COALESCE(i.category, '{cat.UNCLASSIFIED}') AS category,
+               COUNT(*) AS invoice_count,
+               COALESCE(SUM(i.total), 0) AS total_sum
+        FROM invoices i
+        JOIN documents d ON d.id = i.document_id
+        WHERE {where}
+        GROUP BY 1
+        ORDER BY 3 DESC, 2 DESC, 1
+    """)
 
     # --- Campos y revision humana ----------------------------------------
     # "Corregido" es cuando la persona cambio el valor; si lo confirmo tal
@@ -393,6 +528,40 @@ def overview(
                 total_sum=float(r.total_sum),
             )
             for r in top_vendors
+        ],
+        daily=[
+            DayPoint(day=r.day, invoice_count=r.invoice_count, total_sum=float(r.total_sum))
+            for r in daily
+        ],
+        daily_end=daily_end,
+        vendor_map=[
+            VendorTile(
+                vendor_name=r.vendor_name,
+                invoice_count=r.invoice_count,
+                total_sum=float(r.total_sum),
+                variants=r.variants,
+                invoices=[TileInvoice(**i) for i in (r.invoices or [])],
+            )
+            for r in tiles
+        ],
+        vendor_rest=(
+            VendorRest(
+                vendors=rest.vendors,
+                invoice_count=int(rest.invoice_count),
+                total_sum=float(rest.total_sum),
+            )
+            if rest.vendors
+            else None
+        ),
+        categories=[
+            CategoryPoint(
+                category=r.category,
+                # Una clave vieja que ya no esta en la lista se muestra tal cual.
+                label=cat.label(r.category) or r.category,
+                invoice_count=r.invoice_count,
+                total_sum=float(r.total_sum),
+            )
+            for r in by_category
         ],
         fields=[
             FieldStats(
