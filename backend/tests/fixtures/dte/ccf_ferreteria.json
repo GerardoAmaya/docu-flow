@@ -1,0 +1,149 @@
+{
+  "identificacion": {
+    "version": 3,
+    "ambiente": "01",
+    "tipoDte": "03",
+    "numeroControl": "DTE-03-S002P003-000000000000187",
+    "codigoGeneracion": "A1B2C3D4-E5F6-4711-8899-AABBCCDDEEFF",
+    "tipoModelo": 1,
+    "tipoOperacion": 1,
+    "tipoContingencia": null,
+    "motivoContin": null,
+    "fecEmi": "2026-10-03",
+    "horEmi": "09:15:32",
+    "tipoMoneda": "USD"
+  },
+  "documentoRelacionado": null,
+  "emisor": {
+    "nit": "06140101051012",
+    "nrc": "987654",
+    "nombre": "FERRETERÍA EL MARTILLO, S.A. DE C.V.",
+    "codActividad": "46631",
+    "descActividad": "Venta al por mayor de materiales de construcción",
+    "nombreComercial": "FERRETERÍA EL MARTILLO",
+    "tipoEstablecimiento": "02",
+    "direccion": {
+      "departamento": "05",
+      "municipio": "11",
+      "complemento": "Km 12 Carretera al Puerto de La Libertad"
+    },
+    "telefono": "22887766",
+    "correo": "dte@elmartillo.example",
+    "codEstableMH": "S002",
+    "codEstable": "0002",
+    "codPuntoVentaMH": "P003",
+    "codPuntoVenta": "0003"
+  },
+  "receptor": {
+    "nit": "06142503151025",
+    "nrc": "2345678",
+    "nombre": "CONSTRUCTORA LOS PINOS, S.A. DE C.V.",
+    "codActividad": "41001",
+    "descActividad": "Construcción de edificios residenciales",
+    "nombreComercial": "Los Pinos",
+    "direccion": {
+      "departamento": "06",
+      "municipio": "14",
+      "complemento": "Col. Escalón, Pje. 3 #45"
+    },
+    "telefono": "22605544",
+    "correo": "compras@lospinos.example"
+  },
+  "otrosDocumentos": null,
+  "ventaTercero": null,
+  "cuerpoDocumento": [
+    {
+      "numItem": 1,
+      "tipoItem": 1,
+      "numeroDocumento": null,
+      "cantidad": 10,
+      "codigo": "CEM-042",
+      "codTributo": null,
+      "uniMedida": 59,
+      "descripcion": "CEMENTO GRIS 42.5 KG",
+      "precioUni": 9.25,
+      "montoDescu": 0,
+      "ventaNoSuj": 0,
+      "ventaExenta": 0,
+      "ventaGravada": 92.5,
+      "tributos": [
+        "20"
+      ],
+      "psv": 0,
+      "noGravado": 0
+    },
+    {
+      "numItem": 2,
+      "tipoItem": 1,
+      "numeroDocumento": null,
+      "cantidad": 20,
+      "codigo": "VAR-038",
+      "codTributo": null,
+      "uniMedida": 59,
+      "descripcion": "VARILLA CORRUGADA 3/8 X 6 M",
+      "precioUni": 4.1,
+      "montoDescu": 2.0,
+      "ventaNoSuj": 0,
+      "ventaExenta": 0,
+      "ventaGravada": 80.0,
+      "tributos": [
+        "20"
+      ],
+      "psv": 0,
+      "noGravado": 0
+    }
+  ],
+  "resumen": {
+    "totalNoSuj": 0,
+    "totalExenta": 0,
+    "totalGravada": 172.5,
+    "subTotalVentas": 172.5,
+    "descuNoSuj": 0,
+    "descuExenta": 0,
+    "descuGravada": 0,
+    "porcentajeDescuento": 0,
+    "totalDescu": 2.0,
+    "tributos": [
+      {
+        "codigo": "20",
+        "descripcion": "Impuesto al Valor Agregado 13%",
+        "valor": 22.43
+      }
+    ],
+    "subTotal": 172.5,
+    "ivaPerci1": 0,
+    "ivaRete1": 0,
+    "reteRenta": 0,
+    "montoTotalOperacion": 194.93,
+    "totalNoGravado": 0,
+    "totalPagar": 194.93,
+    "totalLetras": "CIENTO NOVENTA Y CUATRO 93/100 DÓLARES",
+    "saldoFavor": 0,
+    "condicionOperacion": 2,
+    "pagos": [
+      {
+        "codigo": "05",
+        "montoPago": 194.93,
+        "referencia": null,
+        "plazo": "01",
+        "periodo": 30
+      }
+    ],
+    "numPagoElectronico": null
+  },
+  "extension": null,
+  "apendice": null,
+  "responseMH": {
+    "version": 2,
+    "ambiente": "01",
+    "versionApp": 2,
+    "estado": "PROCESADO",
+    "codigoGeneracion": "A1B2C3D4-E5F6-4711-8899-AABBCCDDEEFF",
+    "selloRecibido": "2026B7D1E0F2A3C4B5D6E7F8A9B0C1D2E3F4QWE9",
+    "fhProcesamiento": "03/10/2026 09:15:40",
+    "clasificaMsg": "10",
+    "codigoMsg": "001",
+    "descripcionMsg": "RECIBIDO",
+    "observaciones": []
+  }
+}

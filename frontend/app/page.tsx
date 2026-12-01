@@ -137,18 +137,18 @@ export default function HomePage() {
     // El peso se revisa aqui: subir 20 MB para que la API los rechace gasta
     // datos y tiempo de quien sube.
     const maxBytes = (quota?.max_upload_mb ?? 25) * 1024 * 1024;
-    const heavy = picked.filter((f) => f.size > maxBytes);
+    const heavy = picked.filter((f) => f.size > (isJson(f) ? MAX_JSON_BYTES : maxBytes));
     if (heavy.length > 0) {
       toast.error(
         heavy.length === 1 ? "Un archivo pesa demasiado" : `${heavy.length} archivos pesan demasiado`,
         {
-          description: `El máximo es ${quota?.max_upload_mb ?? 25} MB por archivo: ${heavy
+          description: `El máximo es ${quota?.max_upload_mb ?? 25} MB por archivo (1 MB si es JSON): ${heavy
             .slice(0, 3)
             .map((f) => f.name)
             .join(", ")}`,
         },
       );
-      picked = picked.filter((f) => f.size <= maxBytes);
+      picked = picked.filter((f) => !heavy.includes(f));
       if (picked.length === 0) return;
     }
     let files = picked;
@@ -538,7 +538,13 @@ export default function HomePage() {
                           {doc.vendor ? (
                             <span className="text-ink-soft">{doc.vendor} · </span>
                           ) : null}
-                          {doc.page_count ?? "—"} {doc.page_count === 1 ? "página" : "páginas"} ·{" "}
+                          {doc.source === "dte" ? (
+                            <span className="font-medium text-verificado">DTE · </span>
+                          ) : (
+                            <>
+                              {doc.page_count ?? "—"} {doc.page_count === 1 ? "página" : "páginas"} ·{" "}
+                            </>
+                          )}
                           {ago(doc.uploaded_at)}
                           {doc.owner_email && (
                             <span className="ml-1.5 rounded-full bg-[var(--indigo)]/10 px-1.5 py-px text-[var(--indigo)]">
@@ -656,6 +662,13 @@ function Pagination({
   );
 }
 
+// El JSON de una factura electronica pesa unos KB; la API corta en 1 MB.
+const MAX_JSON_BYTES = 1024 * 1024;
+
+function isJson(file: File): boolean {
+  return file.type === "application/json" || file.name.toLowerCase().endsWith(".json");
+}
+
 function UploadButton({
   canUpload,
   uploading,
@@ -688,7 +701,7 @@ function UploadButton({
       <label>
         <input
           type="file"
-          accept=".pdf,.jpg,.jpeg,.png,.tiff"
+          accept=".pdf,.jpg,.jpeg,.png,.tiff,.json,application/json"
           multiple
           className="sr-only"
           disabled={uploading !== null}
@@ -823,7 +836,7 @@ function Empty({ canUpload }: { canUpload: boolean }) {
       <p className="font-medium">Todavía no hay facturas</p>
       <p className="max-w-sm text-sm text-muted-foreground">
         {canUpload
-          ? "Sube PDFs, escaneos o fotos (varios a la vez), o arrástralos aquí. El resto lo hace DocuFlow."
+          ? "Sube PDFs, escaneos o fotos (varios a la vez), o arrástralos aquí. ¿Factura electrónica? Sube su JSON de Hacienda y queda lista al instante, con datos exactos."
           : "Cuando una cuenta completa suba facturas, aparecerán aquí."}
       </p>
     </div>

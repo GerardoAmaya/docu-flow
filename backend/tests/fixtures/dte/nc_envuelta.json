@@ -1,0 +1,110 @@
+{
+  "dteJson": {
+    "identificacion": {
+      "version": 3,
+      "ambiente": "01",
+      "tipoDte": "05",
+      "numeroControl": "DTE-05-S002P003-000000000000012",
+      "codigoGeneracion": "0F1E2D3C-4B5A-4697-8877-665544332211",
+      "tipoModelo": 1,
+      "tipoOperacion": 1,
+      "tipoContingencia": null,
+      "motivoContin": null,
+      "fecEmi": "2026-10-07",
+      "horEmi": "11:02:00",
+      "tipoMoneda": "USD"
+    },
+    "documentoRelacionado": [
+      {
+        "tipoDocumento": "03",
+        "tipoGeneracion": 2,
+        "numeroDocumento": "A1B2C3D4-E5F6-4711-8899-AABBCCDDEEFF",
+        "fechaEmision": "2026-10-03"
+      }
+    ],
+    "emisor": {
+      "nit": "06140101051012",
+      "nrc": "987654",
+      "nombre": "FERRETERÍA EL MARTILLO, S.A. DE C.V.",
+      "codActividad": "46631",
+      "descActividad": "Venta al por mayor de materiales de construcción",
+      "nombreComercial": "FERRETERÍA EL MARTILLO",
+      "tipoEstablecimiento": "02",
+      "direccion": {
+        "departamento": "05",
+        "municipio": "11",
+        "complemento": "Km 12 Carretera al Puerto de La Libertad"
+      },
+      "telefono": "22887766",
+      "correo": "dte@elmartillo.example",
+      "codEstableMH": "S002",
+      "codEstable": "0002",
+      "codPuntoVentaMH": "P003",
+      "codPuntoVenta": "0003"
+    },
+    "receptor": {
+      "nit": "06142503151025",
+      "nrc": "2345678",
+      "nombre": "CONSTRUCTORA LOS PINOS, S.A. DE C.V.",
+      "codActividad": "41001",
+      "descActividad": "Construcción de edificios residenciales",
+      "nombreComercial": "Los Pinos",
+      "direccion": {
+        "departamento": "06",
+        "municipio": "14",
+        "complemento": "Col. Escalón, Pje. 3 #45"
+      },
+      "telefono": "22605544",
+      "correo": "compras@lospinos.example"
+    },
+    "ventaTercero": null,
+    "cuerpoDocumento": [
+      {
+        "numItem": 1,
+        "tipoItem": 1,
+        "numeroDocumento": "A1B2C3D4-E5F6-4711-8899-AABBCCDDEEFF",
+        "cantidad": 1,
+        "codigo": "CEM-042",
+        "codTributo": null,
+        "uniMedida": 59,
+        "descripcion": "DEVOLUCIÓN CEMENTO GRIS 42.5 KG (SACO DAÑADO)",
+        "precioUni": 9.25,
+        "montoDescu": 0,
+        "ventaNoSuj": 0,
+        "ventaExenta": 0,
+        "ventaGravada": 9.25,
+        "tributos": [
+          "20"
+        ]
+      }
+    ],
+    "resumen": {
+      "totalNoSuj": 0,
+      "totalExenta": 0,
+      "totalGravada": 9.25,
+      "subTotalVentas": 9.25,
+      "descuNoSuj": 0,
+      "descuExenta": 0,
+      "descuGravada": 0,
+      "totalDescu": 0,
+      "tributos": [
+        {
+          "codigo": "20",
+          "descripcion": "Impuesto al Valor Agregado 13%",
+          "valor": 1.2
+        }
+      ],
+      "subTotal": 9.25,
+      "ivaPerci1": 0,
+      "ivaRete1": 0,
+      "reteRenta": 0,
+      "montoTotalOperacion": 10.45,
+      "totalLetras": "DIEZ 45/100 DÓLARES",
+      "condicionOperacion": 1
+    },
+    "extension": null,
+    "apendice": null
+  },
+  "selloRecibido": "2026C9E8D7F6A5B4C3D2E1F0A9B8C7D6E5F4RTY2",
+  "firmaElectronica": "eyJhbGciOiJSUzUxMiJ9.eyJmaWN0aWNpbyI6dHJ1ZX0.ZmlybWEtZGUtcHJ1ZWJh"
+}

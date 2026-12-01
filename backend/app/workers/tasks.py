@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
+from pathlib import Path
 
 from sqlalchemy import delete
 
 from app.core.config import settings
 from app.core.db import SessionLocal
 from app.models import Chunk, Document, DocumentStatus, ExtractedField, Invoice, Page
+from app.services import dte
 from app.services.embeddings import chunk_text, embed_passages
 from app.services.extraction import (
     SYSTEM_PROMPT,
@@ -26,6 +28,7 @@ from app.services.extraction import (
 )
 from app.services.llm import LLMClient
 from app.services.ocr import ocr_document
+from app.services.storage import JSON_MIME
 from app.services.vendors import assign_canonical
 from app.workers.celery_app import celery_app
 
@@ -63,8 +66,11 @@ def process_document(self, document_id: str) -> dict:
         db.execute(delete(Invoice).where(Invoice.document_id == document.id))
         db.execute(delete(Page).where(Page.document_id == document.id))
 
-        document.status = DocumentStatus.ocr_running
         document.error_message = None
+        if document.mime_type == JSON_MIME:
+            return _process_dte(db, document)
+
+        document.status = DocumentStatus.ocr_running
         db.commit()
 
         pages = ocr_document(document.storage_path, str(document.id))
@@ -136,6 +142,83 @@ def process_document(self, document_id: str) -> dict:
         raise self.retry(exc=exc) from exc
     finally:
         db.close()
+
+
+def _process_dte(db, document) -> dict:
+    """Factura electronica: el JSON de Hacienda ya trae los datos exactos.
+
+    Sin OCR, sin paginas y sin modelo (ni una fila en llm_calls): cada campo
+    sale de una ruta del JSON con confianza 1. Solo se indexa una version en
+    texto para que la busqueda y el chat la encuentren.
+    """
+    document.status = DocumentStatus.extracting
+    db.commit()
+
+    payload = dte.load_payload(Path(document.storage_path).read_bytes())
+    parsed = dte.parse(payload)
+
+    for name, item in parsed.fields.items():
+        db.add(
+            ExtractedField(
+                document_id=document.id,
+                field_name=name,
+                value_text=item.value,
+                confidence=1.0,
+                source_snippet=item.source,
+                needs_review=False,
+            )
+        )
+    vendor_name = parsed.value("vendor_name")
+    db.add(
+        Invoice(
+            document_id=document.id,
+            vendor_name=vendor_name,
+            vendor_canonical=assign_canonical(db, document.owner_id, vendor_name),
+            vendor_tax_id=parsed.value("vendor_tax_id"),
+            buyer_name=parsed.value("buyer_name"),
+            buyer_tax_id=parsed.value("buyer_tax_id"),
+            invoice_number=parsed.value("invoice_number"),
+            issue_date=parsed.issue_date,
+            currency=parsed.value("currency"),
+            subtotal=parsed.subtotal,
+            tax_amount=parsed.tax_amount,
+            total=parsed.total,
+            line_items=parsed.line_items or None,
+            source_payload=dte.storable_payload(payload),
+            category=parsed.category,
+        )
+    )
+    document.page_count = 0
+    document.status = DocumentStatus.embedding
+    db.commit()
+
+    pending = chunk_text(dte.text_rendition(parsed), 0)
+    vectors = embed_passages([content for _, content in pending]) if pending else []
+    for index, ((_, content), vector) in enumerate(zip(pending, vectors, strict=True)):
+        # Sin pagina: la cita del chat no apunta a ninguna imagen.
+        db.add(
+            Chunk(
+                document_id=document.id,
+                page_number=None,
+                chunk_index=index,
+                content=content,
+                embedding=vector,
+            )
+        )
+
+    document.status = DocumentStatus.completed
+    document.processed_at = datetime.now(UTC)
+    db.commit()
+    logger.info(
+        "Processed DTE %s (%s): %s chunks indexed", document.id, parsed.tipo_dte, len(pending)
+    )
+    return {
+        "document_id": str(document.id),
+        "pages": 0,
+        "dte": parsed.tipo_dte,
+        "chunks": len(pending),
+        "status": document.status.value,
+    }
 
 
 def _extract_fields(db, document, ocr_pages) -> int:

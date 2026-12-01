@@ -28,6 +28,8 @@ export interface DocumentSummary {
   // Categoria de gasto y proveedor unificado de su factura, si ya la tiene.
   category?: string | null;
   vendor?: string | null;
+  // "dte": JSON de factura electronica de Hacienda (sin paginas ni OCR).
+  source?: "dte" | "file";
 }
 
 export interface InvoiceDetail {
@@ -48,6 +50,46 @@ export interface InvoiceDetail {
   category_label?: string | null;
   // El nombre con el que se agrupa el proveedor en reportes.
   vendor_canonical?: string | null;
+  // Solo si vino del JSON de una factura electronica (DTE de Hacienda).
+  dte?: DteView | null;
+}
+
+export interface DteParty {
+  nombre: string | null;
+  nombre_comercial: string | null;
+  // NIT o documento, ya con guiones.
+  documento: string | null;
+  nrc: string | null;
+  actividad: string | null;
+  correo: string | null;
+}
+
+export interface DteView {
+  tipo_dte: string;
+  tipo_label: string;
+  version: number | null;
+  ambiente: string | null;
+  numero_control: string | null;
+  codigo_generacion: string | null;
+  sello_recibido: string | null;
+  fecha_emision: string | null;
+  hora_emision: string | null;
+  moneda: string | null;
+  emisor: DteParty;
+  receptor: DteParty | null;
+  receptor_rol: string;
+  items: {
+    numero: number | null;
+    descripcion: string;
+    cantidad: number | null;
+    precio_unitario: number | null;
+    descuento: number;
+    monto: number | null;
+  }[];
+  // Lineas del resumen con valor, en el orden del PDF. `path`: ruta en el JSON.
+  totales: { label: string; amount: number; path: string }[];
+  condicion_operacion: string | null;
+  total_letras: string | null;
 }
 
 export interface BBox {

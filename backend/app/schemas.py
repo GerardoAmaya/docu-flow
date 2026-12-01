@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field
 from app.core.config import settings
 from app.models import DocumentStatus
 from app.services import categories
+from app.services import dte as dte_service
 
 
 class DocumentSummary(BaseModel):
@@ -32,6 +33,12 @@ class DocumentSummary(BaseModel):
     # nombre canonico o, si no hay, el leido).
     category: str | None = None
     vendor: str | None = None
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def source(self) -> str:
+        """De donde salen los datos: "dte" (JSON de Hacienda) o "file" (OCR)."""
+        return "dte" if self.mime_type == "application/json" else "file"
 
 
 class UploadResponse(BaseModel):
@@ -100,11 +107,19 @@ class InvoiceDetail(BaseModel):
     # Nombre bajo el que se agrupan las variantes del proveedor.
     vendor_canonical: str | None = None
     category: str | None = None
+    # El JSON original del DTE. No sale tal cual: la interfaz recibe `dte`.
+    source_payload: dict | None = Field(default=None, exclude=True)
 
     @computed_field  # type: ignore[prop-decorator]
     @property
     def category_label(self) -> str | None:
         return categories.label(self.category)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def dte(self) -> dict | None:
+        """La factura electronica lista para mostrar, si vino de un DTE."""
+        return dte_service.summarize(self.source_payload)
 
 
 class CategoryUpdate(BaseModel):

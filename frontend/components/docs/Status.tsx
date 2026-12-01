@@ -7,7 +7,7 @@
  * Los colores cargan significado y no se usan para nada mas: resaltador es
  * "necesita ojo humano", verde es "verificado", cobalto es "trabajando".
  */
-import { FileImage, FileText } from "lucide-react";
+import { FileImage, FileJson2, FileText } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 
 import type { DocumentStatus } from "@/lib/api";
@@ -67,11 +67,16 @@ export function StatusPill({ status, className }: { status: DocumentStatus; clas
 }
 
 export function FileGlyph({ mime, className }: { mime: string; className?: string }) {
-  const Icon = mime === "application/pdf" ? FileText : FileImage;
+  // El JSON de Hacienda ya viene verificado: va en verde, como un campo confirmado.
+  const dte = mime === "application/json";
+  const Icon = dte ? FileJson2 : mime === "application/pdf" ? FileText : FileImage;
   return (
     <span
       className={cn(
-        "grid size-9 shrink-0 place-items-center rounded-lg bg-primary/8 text-primary ring-1 ring-primary/12",
+        "grid size-9 shrink-0 place-items-center rounded-lg",
+        dte
+          ? "bg-verificado/10 text-verificado ring-1 ring-verificado/20"
+          : "bg-primary/8 text-primary ring-1 ring-primary/12",
         className,
       )}
     >

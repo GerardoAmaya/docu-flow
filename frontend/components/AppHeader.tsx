@@ -24,7 +24,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { ROLE_LABEL, useSession } from "@/lib/session";
+import { LANDING_PATH, ROLE_LABEL, useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
 const NAV = [
@@ -48,7 +48,8 @@ export function AppHeader({ onOpenAdmin }: { onOpenAdmin: () => void }) {
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
-  if (pathname === "/entrar" || !profile) return null;
+  // La entrada y la bienvenida traen su propia cabecera.
+  if (pathname === "/entrar" || pathname === LANDING_PATH || !profile) return null;
 
   // Administracion va en la barra para que se encuentre; en telefono, solo
   // en el menu del avatar, donde no compite por espacio.

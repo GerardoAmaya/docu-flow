@@ -24,6 +24,7 @@ import { toast } from "sonner";
 
 import { CategoryPicker } from "@/components/docs/CategoryPicker";
 import { DeleteDocument } from "@/components/docs/DeleteDocument";
+import { DteCard } from "@/components/docs/DteCard";
 import { PageViewer } from "@/components/docs/PageViewer";
 import { ConfidenceBar, FileGlyph, StatusPill } from "@/components/docs/Status";
 import { Button } from "@/components/ui/button";
@@ -125,6 +126,8 @@ function Review({ id }: { id: string }) {
     (f) => !f.needs_review && f.value_text === null && f.corrected_value === null,
   ).length;
   const settled = fields.length - pending;
+  // Factura electronica: los datos salen del JSON de Hacienda, no de una imagen.
+  const isDte = document?.source === "dte";
   const progress = fields.length ? settled / fields.length : 0;
 
 
@@ -290,6 +293,21 @@ function Review({ id }: { id: string }) {
       )}
 
       <div className="mt-6 grid gap-6 lg:grid-cols-[1.15fr_1fr]">
+        {isDte ? (
+          <section aria-label="Factura electrónica">
+            <div className="lg:sticky lg:top-20">
+              {invoice?.dte ? (
+                <DteCard dte={invoice.dte} highlight={activeField?.field_name ?? null} />
+              ) : (
+                <div className="grid place-items-center rounded-2xl border border-dashed px-6 py-16 text-center text-sm text-muted-foreground">
+                  {document?.status === "failed"
+                    ? "No se pudo leer el JSON de esta factura electrónica."
+                    : "Leyendo el JSON de la factura electrónica…"}
+                </div>
+              )}
+            </div>
+          </section>
+        ) : (
         <section aria-label="Página original">
           <div className="lg:sticky lg:top-20">
           <PageViewer
@@ -338,6 +356,7 @@ function Review({ id }: { id: string }) {
           </figcaption>
           </div>
         </section>
+        )}
 
         <section aria-label="Campos extraídos">
           <ul className="space-y-2">
@@ -350,6 +369,7 @@ function Review({ id }: { id: string }) {
                 draftValue={draft[field.id]}
                 isSaving={saving === field.id}
                 simulated={!can("correct")}
+                sourcePath={isDte ? field.source_snippet : null}
                 onSelect={() => { setSelected(field.id); setShowingCitation(false); }}
                 onChange={(v) => setDraft((p) => ({ ...p, [field.id]: v }))}
                 onSave={() => save(field)}
@@ -363,7 +383,7 @@ function Review({ id }: { id: string }) {
 }
 
 function FieldRow({
-  field, index, isSelected, draftValue, isSaving, simulated, onSelect, onChange, onSave,
+  field, index, isSelected, draftValue, isSaving, simulated, sourcePath, onSelect, onChange, onSave,
 }: {
   field: ExtractedFieldData;
   index: number;
@@ -371,6 +391,8 @@ function FieldRow({
   draftValue: string | undefined;
   isSaving: boolean;
   simulated: boolean;
+  // En un DTE: la ruta del JSON de donde sale el valor (p. ej. resumen.totalPagar).
+  sourcePath?: string | null;
   onSelect: () => void;
   onChange: (v: string) => void;
   onSave: () => void;
@@ -444,6 +466,12 @@ function FieldRow({
           )}
         </AnimatePresence>
       </div>
+
+      {sourcePath && (
+        <p className="mt-1.5 truncate font-mono text-[11px] text-muted-foreground" title={sourcePath}>
+          {sourcePath}
+        </p>
+      )}
 
       {field.corrected_value !== null && field.value_text !== field.corrected_value && (
         <p className="mt-1.5 text-xs text-muted-foreground">

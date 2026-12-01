@@ -7,6 +7,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from sqlalchemy import func, select
+from sqlalchemy import text as sql_text
 from sqlalchemy.orm import Session
 
 from app.core import quotas
@@ -16,7 +17,9 @@ from app.core.permissions import Permission, Role
 from app.core.scope import scope_for, visible_document
 from app.models import Document, DocumentStatus, Invoice, User
 from app.schemas import DocumentList, DocumentSummary, UploadResponse
+from app.services import dte
 from app.services.storage import (
+    JSON_MIME,
     FileTooLarge,
     StoredFile,
     UnsupportedFileType,
@@ -38,6 +41,53 @@ def _discard(db: Session, stored: StoredFile) -> None:
     )
     if not in_use:
         Path(stored.storage_path).unlink(missing_ok=True)
+
+
+# Donde sea que este el documento (raiz o envoltorio), su codigo.
+_CODE_PATH = "$.**.identificacion.codigoGeneracion ? (@ == $c)"
+
+
+def _same_dte(db: Session, user: User, code: str) -> Document | None:
+    """Un documento de esta persona con el mismo codigoGeneracion, si existe.
+
+    Primero entre las facturas ya leidas (el codigo puede estar en la raiz del
+    JSON o dentro de un envoltorio, por eso la busqueda recursiva); despues
+    entre sus JSON que el worker todavia no proceso, leyendo el archivo.
+    Sin indice a proposito: se filtra por dueno y un DTE pesa unos KB.
+    """
+    found = db.scalar(
+        select(Document)
+        .join(Invoice, Invoice.document_id == Document.id)
+        .where(
+            Document.owner_id == user.id,
+            Invoice.source_payload.isnot(None),
+            # El esquema exige el codigo en mayusculas; lo comparamos asi.
+            func.jsonb_path_exists(
+                Invoice.source_payload,
+                sql_text("CAST(:dte_path AS jsonpath)").bindparams(dte_path=_CODE_PATH),
+                func.jsonb_build_object("c", code),
+            ),
+        )
+        .limit(1)
+    )
+    if found is not None:
+        return found
+    waiting = db.scalars(
+        select(Document)
+        .outerjoin(Invoice, Invoice.document_id == Document.id)
+        .where(
+            Document.owner_id == user.id,
+            Document.mime_type == JSON_MIME,
+            Invoice.id.is_(None),
+        )
+    )
+    for document in waiting:
+        try:
+            if dte.parse_file(document.storage_path).codigo_generacion == code:
+                return document
+        except (dte.NotADte, OSError):
+            continue
+    return None
 
 
 @router.post("", response_model=UploadResponse, status_code=status.HTTP_201_CREATED)
@@ -66,11 +116,32 @@ def upload_document(
     except FileTooLarge as exc:
         raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, str(exc)) from exc
 
+    parsed = None
+    if stored.mime_type == JSON_MIME:
+        # Se lee aqui, no en el worker: un JSON cualquiera se rechaza de una vez
+        # con un mensaje claro en vez de quedar como documento fallido.
+        try:
+            parsed = dte.parse_file(stored.storage_path)
+        except dte.NotADte as exc:
+            _discard(db, stored)
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
+        if parsed.tipo_dte in dte.REJECTED_TYPES:
+            _discard(db, stored)
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY, dte.REJECTED_TYPES[parsed.tipo_dte]
+            )
+
     existing = db.scalar(
         select(Document).where(
             Document.owner_id == user.id, Document.content_hash == stored.content_hash
         )
     )
+    if existing is None and parsed is not None and parsed.codigo_generacion:
+        # El mismo DTE en otro archivo (JSON pelado, envuelto o el JWS): mismo
+        # trato que un archivo repetido.
+        existing = _same_dte(db, user, parsed.codigo_generacion)
+        if existing is not None:
+            _discard(db, stored)
     if existing is not None:
         return UploadResponse(
             document=DocumentSummary.model_validate(existing), duplicate=True

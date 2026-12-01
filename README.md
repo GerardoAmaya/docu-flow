@@ -24,7 +24,9 @@ indicadores y gráficos nativos, tabla de facturas con filtros, totales por mes
 y por proveedor, y el detalle de cada línea. Cada factura se clasifica en una
 **categoría de gasto** en la misma llamada que la lee, y las variantes de un
 mismo proveedor ("Ferretería El Constructor" / "Ferreteria El Constructor,
-S.A. de C.V.") se **unifican** antes de sumar.
+S.A. de C.V.") se **unifican** antes de sumar. Las **facturas electrónicas de
+Hacienda (DTE)** se suben como JSON y se leen directo: sin OCR, sin modelo,
+datos exactos y costo cero.
 
 **[Demo en vivo](https://docu-flow-nine-xi.vercel.app)** · [API y documentación](https://34-26-167-167.sslip.io/docs)
 
@@ -297,6 +299,19 @@ diez páginas a 300 dpi eran ~250 MB vivos), reduce cada página a A4 a 300 dpi,
 decodifica los JPEG ya reducidos y rechaza imágenes de más de 60 megapíxeles
 leyendo solo la cabecera. Cada revisor tiene cupos de facturas, páginas, peso y
 preguntas por día que el admin ajusta en el panel de administración.
+
+### La factura electrónica no necesita IA
+
+En El Salvador, el DTE de Hacienda llega por correo como PDF y como JSON. Leer
+el PDF con OCR y un modelo para sacar datos que ya vienen estructurados sería
+gastar dinero en adivinar. Si se sube el JSON, `app/services/dte.py` lo mapea
+según los esquemas oficiales (factura 01, crédito fiscal 03, sujeto excluido
+14; plano, envuelto en la respuesta de Hacienda o como JWS firmado): campos con
+confianza 1.0, cero llamadas al modelo y la factura queda verificada al
+instante. El proveedor se toma por su nombre comercial ("Super Selectos", no la
+razón social), la misma factura subida dos veces se reconoce por su código de
+generación, y las notas de crédito se rechazan por ahora: restarían del gasto y
+el panel todavía no las descuenta.
 
 ### Proveedores unificados y categorías sin llamada extra
 

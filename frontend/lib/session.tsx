@@ -19,8 +19,11 @@ import {
 
 import { authApi, type Permission, type Profile } from "@/lib/api";
 
-// Paginas que se ven sin sesion.
-const PUBLIC_PATHS = new Set(["/entrar"]);
+// Paginas que se ven sin sesion. Quien llega sin cuenta cae en la bienvenida,
+// que cuenta que hace DocuFlow antes de pedir entrar; /entrar sigue siendo
+// la puerta y donde Google devuelve los errores (?error=sin_acceso).
+export const LANDING_PATH = "/bienvenida";
+const PUBLIC_PATHS = new Set(["/entrar", LANDING_PATH]);
 
 interface SessionValue {
   profile: Profile | null;
@@ -56,7 +59,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (loading) return;
-    if (!profile && !PUBLIC_PATHS.has(pathname)) router.replace("/entrar");
+    if (!profile && !PUBLIC_PATHS.has(pathname)) router.replace(LANDING_PATH);
   }, [loading, profile, pathname, router]);
 
   const logout = useCallback(async () => {
@@ -64,7 +67,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       await authApi.logout();
     } finally {
       setProfile(null);
-      window.location.href = "/entrar";
+      window.location.href = LANDING_PATH;
     }
   }, []);
 

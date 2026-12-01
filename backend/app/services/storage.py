@@ -25,7 +25,12 @@ EXTENSION_BY_MIME: dict[str, str] = {
     "image/jpeg": ".jpg",
     "image/png": ".png",
     "image/tiff": ".tiff",
+    "application/json": ".json",
 }
+
+JSON_MIME = "application/json"
+# Un DTE pesa unos KB. Con un tope chico, un JSON enorme no llega a parsearse.
+MAX_JSON_MB = 1
 
 CHUNK_SIZE = 1024 * 1024  # 1 MiB
 
@@ -51,7 +56,16 @@ def detect_mime_type(header: bytes) -> str:
     for signature, mime in MAGIC_SIGNATURES.items():
         if header.startswith(signature):
             return mime
-    raise UnsupportedFileType("Unsupported file type. Accepted: PDF, JPEG, PNG, TIFF.")
+    # El JSON de una factura electronica no tiene firma binaria: basta con que
+    # empiece como un objeto, o como un JWS ("eyJ" es '{"' en base64). Si
+    # adentro no hay un DTE, la subida lo rechaza al leerlo (app/services/dte.py).
+    text = header.lstrip(b"\xef\xbb\xbf \t\r\n")
+    if text.startswith((b"{", b"eyJ", b'"eyJ')) or (header.strip() == b"" and header):
+        return JSON_MIME
+    raise UnsupportedFileType(
+        "Tipo de archivo no admitido. Se aceptan PDF, JPEG, PNG, TIFF y el JSON de la "
+        "factura electrónica."
+    )
 
 
 def _shard_path(content_hash: str, extension: str) -> Path:
@@ -77,6 +91,8 @@ def store_upload(stream: BinaryIO, max_mb: int | None = None) -> StoredFile:
     mime_type = detect_mime_type(header)
 
     max_mb = max_mb or settings.max_upload_mb
+    if mime_type == JSON_MIME:
+        max_mb = min(max_mb, MAX_JSON_MB)
     max_bytes = max_mb * 1024 * 1024
     hasher = hashlib.sha256()
     hasher.update(header)
@@ -92,6 +108,11 @@ def store_upload(stream: BinaryIO, max_mb: int | None = None) -> StoredFile:
             while chunk := stream.read(CHUNK_SIZE):
                 size += len(chunk)
                 if size > max_bytes:
+                    if mime_type == JSON_MIME:
+                        raise FileTooLarge(
+                            f"El JSON pesa más de {max_mb} MB; una factura electrónica "
+                            "pesa unos pocos KB."
+                        )
                     raise FileTooLarge(
                         f"El archivo pesa más de {max_mb} MB, el máximo por archivo."
                     )
@@ -120,11 +141,15 @@ def store_upload(stream: BinaryIO, max_mb: int | None = None) -> StoredFile:
 
 
 def count_pages(path: str, mime_type: str) -> int:
-    """Paginas que el pipeline va a procesar: las de un PDF, o 1 si es imagen.
+    """Paginas que el pipeline va a procesar: las de un PDF, 1 si es imagen, 0 si es JSON.
 
     Lo mismo que hace ocr.rasterize, contado antes de encolar para poder
     rechazar un PDF enorme sin gastar un solo token.
     """
+    if mime_type == JSON_MIME:
+        # Un DTE no tiene paginas: no se rasteriza ni pasa por OCR. Con 0 el
+        # tope de paginas nunca lo frena y el panel no cuenta paginas leidas.
+        return 0
     if mime_type != "application/pdf":
         _check_image_size(path)
         return 1

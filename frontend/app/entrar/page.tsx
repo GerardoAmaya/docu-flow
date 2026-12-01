@@ -12,18 +12,20 @@
  * alguien se topara con un boton bloqueado sin saber por que.
  */
 import { ArrowRight, Eye, FileSearch, MessageSquareQuote, ShieldCheck } from "lucide-react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect } from "react";
 
 import { GoogleMark } from "@/components/brand/GoogleMark";
 import { Wordmark } from "@/components/brand/Logo";
 import { EnterCascade, GlowCard, PopIn } from "@/components/login/Motion";
 import { ScanShowcase } from "@/components/login/ScanShowcase";
+import { useDemoEntry } from "@/components/login/useDemoEntry";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
-import { ApiError, authApi } from "@/lib/api";
+import { authApi } from "@/lib/api";
 import { useSession } from "@/lib/session";
 
 const ERRORS: Record<string, string> = {
@@ -51,35 +53,18 @@ export default function EntrarPage() {
 function Entrar() {
   const router = useRouter();
   const params = useSearchParams();
-  const { profile, loading, setProfile } = useSession();
-  const [error, setError] = useState<string | null>(null);
-  const [entering, setEntering] = useState(false);
+  const { profile, loading } = useSession();
+  const { enterDemo, entering, error, setError } = useDemoEntry();
 
   const code = params.get("error");
   useEffect(() => {
     if (code) setError(ERRORS[code] ?? "No se pudo entrar. Vuelve a intentarlo.");
-  }, [code]);
+  }, [code, setError]);
 
   // Con sesion ya abierta, esta pantalla sobra.
   useEffect(() => {
     if (!loading && profile) router.replace("/");
   }, [loading, profile, router]);
-
-  async function enterDemo() {
-    setEntering(true);
-    setError(null);
-    try {
-      setProfile(await authApi.demo());
-      router.push("/");
-    } catch (err) {
-      setError(
-        err instanceof ApiError && err.status === 429
-          ? "Mucha gente entrando al demo a la vez. Prueba en un minuto."
-          : "No se pudo abrir el demo ahora. Vuelve a intentarlo en un momento.",
-      );
-      setEntering(false);
-    }
-  }
 
   return (
     <main className="grid min-h-dvh lg:grid-cols-[1.2fr_1fr]">
@@ -96,7 +81,9 @@ function Entrar() {
         />
 
         <PopIn className="relative">
-          <Wordmark />
+          <Link href="/bienvenida" aria-label="DocuFlow, qué es" className="inline-flex rounded-md">
+            <Wordmark />
+          </Link>
         </PopIn>
 
         <div className="relative max-w-2xl">
@@ -169,9 +156,13 @@ function Entrar() {
           aria-hidden
           className="pointer-events-none absolute top-1/2 left-1/2 size-[30rem] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[var(--halo)] blur-3xl"
         />
-        <div className="absolute top-4 left-6 lg:hidden">
+        <Link
+          href="/bienvenida"
+          aria-label="DocuFlow, qué es"
+          className="absolute top-4 left-6 rounded-md lg:hidden"
+        >
           <Wordmark />
-        </div>
+        </Link>
         <div className="fixed top-3 right-3 z-10 lg:absolute lg:top-4 lg:right-4">
           <ThemeToggle />
         </div>
