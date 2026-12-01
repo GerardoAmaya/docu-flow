@@ -55,9 +55,7 @@ def hybrid_search(
     # Sin alcance no se busca: el filtro va en las dos ramas, antes del LIMIT,
     # para que los candidatos ajenos no le quiten lugar a los propios.
     scope_sql, scope_params = scope.sql("sd")
-    filter_clause = (
-        f"AND c.document_id IN (SELECT sd.id FROM documents sd WHERE {scope_sql})"
-    )
+    filter_clause = f"AND c.document_id IN (SELECT sd.id FROM documents sd WHERE {scope_sql})"
     if document_id:
         filter_clause += " AND c.document_id = :document_id"
 

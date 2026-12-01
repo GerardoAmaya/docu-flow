@@ -250,7 +250,9 @@ def invoice_summary(
             func.coalesce(func.sum(Invoice.total), 0),
             func.min(Invoice.issue_date),
             func.max(Invoice.issue_date),
-        ).join(Document, Document.id == Invoice.document_id).where(in_scope)
+        )
+        .join(Document, Document.id == Invoice.document_id)
+        .where(in_scope)
     ).one()
 
     # Cuantas facturas aportaron cada monto: un total sobre 9 de 12 facturas
