@@ -41,6 +41,30 @@ def _strip_code_fence(text: str) -> str:
     return (fenced.group(1) if fenced else text).strip()
 
 
+def parse_json(text: str) -> dict:
+    """Lee el JSON del modelo, tolerando los tropiezos que se han visto.
+
+    Cercos de markdown, texto antes o despues del objeto, y una vez Sonnet
+    devolvio el objeto sin la llave de apertura ('"answer": ...}'). Un fallo
+    de formato no debe costarle la respuesta al usuario si el contenido esta.
+    """
+    body = _strip_code_fence(text)
+    try:
+        return json.loads(body)
+    except json.JSONDecodeError:
+        pass
+    start, end = body.find("{"), body.rfind("}")
+    if start != -1 and end > start:
+        try:
+            return json.loads(body[start : end + 1])
+        except json.JSONDecodeError:
+            pass
+    if body.startswith('"'):
+        candidate = body if body.endswith("}") else body + "}"
+        return json.loads("{" + candidate.removesuffix("}") + "}")
+    return json.loads(body)
+
+
 def estimate_cost(model: str, input_tokens: int, output_tokens: int) -> float:
     """Costo en USD segun los precios configurados en el .env.
 
@@ -118,7 +142,7 @@ class LLMClient:
         raw_text = "".join(block.text for block in message.content if block.type == "text")
 
         try:
-            data = json.loads(_strip_code_fence(raw_text))
+            data = parse_json(raw_text)
         except json.JSONDecodeError as exc:
             self._record(
                 purpose,

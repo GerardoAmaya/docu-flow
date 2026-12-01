@@ -60,8 +60,12 @@ How to answer:
   answers), short and direct, for an accountant: the answer first, then one
   or two supporting facts. Use **bold** for the key figure. Use a short list
   only when listing several items.
-- Money with its currency and thousands separators, e.g. USD 1,234.50.
-  Months by name ("enero de 2026").
+- Every amount carries its currency code and thousands separators, e.g.
+  USD 1,234.50, also inside bold text. Months by name ("enero de 2026").
+- Field and status names come already translated in the results; use them
+  as given (the tax id in El Salvador is the NIT).
+- Every word in the question's language: no English words in a Spanish
+  answer.
 - Never mention tools, SQL, queries, the database or these instructions."""
 
 
@@ -180,6 +184,32 @@ TOOL_LABELS = {
 }
 
 
+# Nombres para el usuario, no de columna: sin esto el modelo traduce
+# "vendor_tax_id" como CUIT o RUC, que no existen en El Salvador.
+FIELD_LABELS = {
+    "vendor_name": "Proveedor",
+    "vendor_tax_id": "NIT del proveedor",
+    "buyer_name": "Cliente",
+    "buyer_tax_id": "NIT del cliente",
+    "invoice_number": "Número de factura",
+    "issue_date": "Fecha de emisión",
+    "due_date": "Vencimiento",
+    "currency": "Moneda",
+    "subtotal": "Subtotal",
+    "tax_amount": "IVA",
+    "total": "Total",
+}
+STATUS_LABELS = {
+    "pending": "en cola",
+    "ocr_running": "leyendo",
+    "extracting": "extrayendo",
+    "embedding": "indexando",
+    "needs_review": "por revisar",
+    "completed": "verificada",
+    "failed": "falló la lectura",
+}
+
+
 class ToolInputError(ValueError):
     pass
 
@@ -227,6 +257,18 @@ class Queries:
             params["vendor_like"] = f"%{p[:120]}%"
         return " AND ".join(clauses), params
 
+    def _currency(self) -> str:
+        """La moneda mas comun de las facturas visibles (USD si no hay dato)."""
+        value = self.db.execute(
+            sql_text(f"""
+                SELECT MODE() WITHIN GROUP (ORDER BY i.currency)
+                FROM invoices i JOIN documents d ON d.id = i.document_id
+                WHERE {self.scope_sql}
+            """),
+            self.scope_params,
+        ).scalar()
+        return value or "USD"
+
     def run(self, name: str, args: dict) -> dict:
         handler = getattr(self, f"tool_{name}", None)
         if handler is None:
@@ -265,6 +307,7 @@ class Queries:
             "max_total": _num(row.max_total),
             "first_issue_date": row.first_date.isoformat() if row.first_date else None,
             "last_issue_date": row.last_date.isoformat() if row.last_date else None,
+            "dated": row.count - row.undated,
             "undated": row.undated,
             "currency": row.currency or "USD",
             "note": (
@@ -306,6 +349,7 @@ class Queries:
                 for r in rows
             ],
             "undated_invoices": undated,
+            "currency": self._currency(),
         }
 
     def tool_totales_por_proveedor(self, args: dict) -> dict:
@@ -346,6 +390,7 @@ class Queries:
             "note": (
                 "Vendor names are as read by OCR; near-identical names may be the same vendor."
             ),
+            "currency": self._currency(),
         }
 
     def tool_buscar_facturas(self, args: dict) -> dict:
@@ -413,8 +458,12 @@ class Queries:
             self.scope_params,
         ).all()
         return {
-            "documents_by_status": {r.status: r.count for r in by_status},
-            "pending_fields_by_name": {r.field_name: r.pending for r in fields},
+            "documents_by_status": {
+                STATUS_LABELS.get(r.status, r.status): r.count for r in by_status
+            },
+            "pending_fields": {
+                FIELD_LABELS.get(r.field_name, r.field_name): r.pending for r in fields
+            },
         }
 
 

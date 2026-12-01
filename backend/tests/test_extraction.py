@@ -221,3 +221,30 @@ class TestRequiredFields:
 
     def test_valor_confiable_no_pide_revision(self):
         assert not self._field("total", "100.00", confidence=0.97).needs_review
+
+
+class TestParseJson:
+    """El modelo a veces envuelve o recorta el JSON; la respuesta no se pierde."""
+
+    def test_tolera_los_tropiezos_vistos(self):
+        from app.services.llm import parse_json
+
+        assert parse_json('{"a": 1}') == {"a": 1}
+        assert parse_json('```json\n{"a": 1}\n```') == {"a": 1}
+        assert parse_json('Aqui va: {"a": 1} listo') == {"a": 1}
+        # Sonnet una vez omitio la llave de apertura.
+        assert parse_json('"answer": "x", "citations": []}') == {
+            "answer": "x",
+            "citations": [],
+        }
+        assert parse_json('"answer": "x"') == {"answer": "x"}
+
+    def test_lo_irrecuperable_sigue_fallando(self):
+        import json
+
+        import pytest
+
+        from app.services.llm import parse_json
+
+        with pytest.raises(json.JSONDecodeError):
+            parse_json("no hay json aqui")

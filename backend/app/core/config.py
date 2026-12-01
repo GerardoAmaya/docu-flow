@@ -75,8 +75,10 @@ class Settings(BaseSettings):
     # Respuestas del chat RAG: bajo volumen, requiere razonar -> modelo fuerte.
     answer_model: str = "claude-sonnet-5"
     # Analista del panel: elige consultas SQL fijas y redacta con el resultado.
-    # Pocas llamadas cortas por pregunta; el mismo modelo que el chat.
-    analyst_model: str = "claude-sonnet-5"
+    # Haiku 5.5: en una comparacion de 8 preguntas eligio las mismas consultas
+    # y dio las mismas cifras que Sonnet 5, a ~1/26 del costo (0.055 vs 1.4
+    # centavos por pregunta). Los numeros salen de SQL, no del modelo.
+    analyst_model: str = "claude-haiku-5-5"
     llm_max_tokens: int = 4096
 
     # Precio por millon de tokens, por modelo. Consulta claude.com/pricing
