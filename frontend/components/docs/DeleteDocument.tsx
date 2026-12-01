@@ -1,8 +1,9 @@
 "use client";
 
 /**
- * Borrar una factura, de quien sea. Solo administracion lo ve, y la API lo
- * vuelve a exigir. Pide confirmacion porque no se puede deshacer.
+ * Borrar una factura. Administracion borra la de cualquiera; un revisor, solo
+ * las suyas. La API lo vuelve a exigir. Pide confirmacion porque no se puede
+ * deshacer.
  */
 import { LoaderCircle, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -21,9 +22,19 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { api, bytes } from "@/lib/api";
+import { useSession } from "@/lib/session";
 
-export function DeleteDocument({ id, filename }: { id: string; filename: string }) {
+export function DeleteDocument({
+  id,
+  filename,
+  freesQuota = false,
+}: {
+  id: string;
+  filename: string;
+  freesQuota?: boolean;
+}) {
   const router = useRouter();
+  const { refresh } = useSession();
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
 
@@ -32,8 +43,11 @@ export function DeleteDocument({ id, filename }: { id: string; filename: string 
     try {
       const r = await api.deleteDocument(id);
       toast.success("Factura borrada", {
-        description: `${filename} · se liberaron ${bytes(r.freed_bytes)}.`,
+        description: freesQuota
+          ? `${filename} · tienes un lugar más en tu cupo.`
+          : `${filename} · se liberaron ${bytes(r.freed_bytes)}.`,
       });
+      refresh(); // el cupo de facturas cambio
       router.push("/");
     } catch (err) {
       toast.error("No se pudo borrar", {
@@ -64,7 +78,10 @@ export function DeleteDocument({ id, filename }: { id: string; filename: string 
             <AlertDialogTitle>¿Borramos {filename}?</AlertDialogTitle>
             <AlertDialogDescription>
               Se van el archivo, sus páginas, lo extraído y lo corregido, y deja de aparecer en el
-              asistente. No se puede deshacer. El gasto que ya generó queda en el historial.
+              asistente. No se puede deshacer.
+              {freesQuota
+                ? " Libera un lugar de tu cupo de facturas."
+                : " El gasto que ya generó queda en el historial."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

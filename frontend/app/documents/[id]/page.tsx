@@ -203,8 +203,14 @@ function Review({ id }: { id: string }) {
           </p>
         </div>
         {document && <StatusPill status={pending > 0 ? "needs_review" : document.status} />}
-        {document && can("delete_documents") && (
-          <DeleteDocument id={document.id} filename={document.filename} />
+        {/* Un revisor solo ve lo suyo, asi que si puede borrar lo propio,
+            puede borrar cualquier documento que tenga a la vista. */}
+        {document && (can("delete_documents") || can("delete_own_documents")) && (
+          <DeleteDocument
+            id={document.id}
+            filename={document.filename}
+            freesQuota={!can("delete_documents")}
+          />
         )}
       </header>
 

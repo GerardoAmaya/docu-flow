@@ -25,6 +25,8 @@ class Permission(str, enum.Enum):
     manage_users = "manage_users"
     # Borrar documentos de cualquiera para liberar disco. Solo admin.
     delete_documents = "delete_documents"
+    # Borrar lo que uno mismo subio: una factura subida por error.
+    delete_own_documents = "delete_own_documents"
 
 
 _REVIEWER = {
@@ -33,6 +35,7 @@ _REVIEWER = {
     Permission.correct,
     Permission.reprocess,
     Permission.chat,
+    Permission.delete_own_documents,
 }
 
 # El demo ve todo y pregunta al chat (con tope). Corregir lo simula el

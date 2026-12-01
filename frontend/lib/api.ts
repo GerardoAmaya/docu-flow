@@ -68,7 +68,8 @@ export type Permission =
   | "reprocess"
   | "chat"
   | "manage_users"
-  | "delete_documents";
+  | "delete_documents"
+  | "delete_own_documents";
 
 export type Role = "admin" | "reviewer" | "demo";
 

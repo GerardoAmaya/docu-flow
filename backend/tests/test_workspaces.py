@@ -450,8 +450,6 @@ def test_admin_borra_un_documento_y_sus_archivos(
         db.commit()
     friend = login_as(monkeypatch, REVIEWER)
     doc = upload(friend, pdf_bytes(1)).json()["document"]
-    # El revisor no puede borrar, ni siquiera lo suyo.
-    assert friend.delete(f"/documents/{doc['id']}").status_code == 403
 
     with db_session() as db:  # lo que dejaria el worker
         d = db.get(Document, uuid.UUID(doc["id"]))
@@ -533,3 +531,21 @@ def test_dashboard_respeta_el_alcance_y_el_costo_es_solo_de_admin(client, people
     assert everything["scope"] == "all"
     assert everything["documents"]["total"] == 3
     assert everything["cost"] is not None
+
+
+def test_revisor_borra_lo_suyo_y_nada_ajeno(client, people, monkeypatch, db_session):
+    friend = login_as(monkeypatch, REVIEWER)
+    assert "delete_own_documents" in friend.get("/auth/me").json()["permissions"]
+    # Lo de otra cuenta y la vitrina: 404, como si no existieran.
+    assert friend.delete(f"/documents/{people['other']}").status_code == 404
+    assert friend.delete(f"/documents/{people['showcase']}").status_code == 404
+    # Lo suyo si.
+    assert friend.delete(f"/documents/{people['friend']}").status_code == 200
+    assert names(friend) == set()
+    admin = login_as(monkeypatch, ADMIN)
+    assert names(admin) == {"vitrina.pdf", "otra.pdf"}
+
+
+def test_demo_no_borra(client, people):
+    client.post("/auth/demo")
+    assert client.delete(f"/documents/{people['showcase']}").status_code == 403

@@ -319,7 +319,7 @@ lugar de una estimación, que es la primera pregunta de quien firma el cheque.
 | `GET` | `/auth/google/start` · `POST /auth/demo` | Entrada con Google o demo de un clic |
 | `GET` · `POST` · `PATCH` | `/admin/users` | Accesos, roles y cupos por persona (admin) |
 | `GET` | `/admin/activity` | Bitácora armada con los datos existentes (admin) |
-| `DELETE` | `/documents/{id}` | Borra un documento y sus archivos (admin) |
+| `DELETE` | `/documents/{id}` | Borra un documento y sus archivos (admin: cualquiera; revisor: lo suyo) |
 | `POST` | `/admin/users/{id}/purge` | Vacía el espacio de una persona (admin) |
 
 Documentación interactiva en `/docs`.

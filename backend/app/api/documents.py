@@ -170,13 +170,18 @@ def get_document(
 def delete_one(
     document_id: uuid.UUID,
     db: Session = Depends(get_db),
-    _: User = Depends(require(Permission.delete_documents)),
+    user: User = Depends(require(Permission.delete_own_documents)),
 ) -> dict:
-    """Borra un documento de cualquier cuenta y libera su espacio. Solo admin."""
+    """Borra un documento y libera su espacio.
+
+    Un admin borra el de cualquiera; un revisor, solo lo que el subio. Lo de
+    otra persona responde 404, igual que si no existiera.
+    """
+    from app.core.permissions import can
     from app.services.cleanup import delete_checked
 
-    document = db.get(Document, document_id)
-    if document is None:
+    document = visible_document(db, user, document_id)
+    if not can(user.role, Permission.delete_documents) and document.owner_id != user.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Document not found.")
     return {"deleted": 1, "freed_bytes": delete_checked(db, document)}
 
