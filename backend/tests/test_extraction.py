@@ -248,3 +248,35 @@ class TestParseJson:
 
         with pytest.raises(json.JSONDecodeError):
             parse_json("no hay json aqui")
+
+
+class TestQuestionLanguage:
+    """El idioma se le dice al modelo: pedirlo en abstracto no bastaba."""
+
+    @pytest.mark.parametrize(
+        ("question", "expected"),
+        [
+            ("What did I buy from Papelería y Librería Morazán?", "English"),
+            ("Which month had the highest billing?", "English"),
+            ("How much VAT did I pay to Pipil?", "English"),
+            ("¿Qué se compró a Papelería Morazán?", "Spanish"),
+            ("cuanto IVA pague a Pipil", "Spanish"),
+            ("Cuál fue el mes más alto", "Spanish"),
+            ("Pipil", None),
+        ],
+    )
+    def test_detecta_espanol_e_ingles(self, question, expected):
+        from app.services.language import question_language
+
+        assert question_language(question) == expected
+
+    def test_instruccion_explicita(self):
+        from app.services.language import language_instruction
+
+        assert "written in English. Write the answer in English" in language_instruction(
+            "What is the highest invoice?"
+        )
+        assert (
+            language_instruction("Pipil")
+            == "Answer in the language the question is written in."
+        )

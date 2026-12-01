@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session
 from app.core import progress
 from app.core.config import settings
 from app.core.scope import Scope
+from app.services.language import language_instruction
 from app.services.llm import LLMClient
 
 log = logging.getLogger("docuflow.analyst")
@@ -532,7 +533,13 @@ def answer(
             messages.append({"role": "user", "content": str(turn["question"])[:2000]})
             messages.append({"role": "assistant", "content": str(turn["answer"])[:4000]})
     messages.append(
-        {"role": "user", "content": f"Today is {today.isoformat()}.\n\nQuestion: {question}"}
+        {
+            "role": "user",
+            "content": (
+                f"Today is {today.isoformat()}.\n\nQuestion: {question}\n\n"
+                + language_instruction(question)
+            ),
+        }
     )
 
     result = AnalystAnswer(question=question, answer="")

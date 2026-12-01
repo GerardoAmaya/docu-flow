@@ -20,6 +20,7 @@ from app.core.config import settings
 from app.core.scope import Scope
 from app.models import Page
 from app.services.extraction import find_in_ocr, normalize
+from app.services.language import language_instruction
 from app.services.llm import LLMClient
 from app.services.search import SearchHit, hybrid_search
 
@@ -145,7 +146,13 @@ def answer_question(
     progress.report("answering", excerpts=len(hits))
     response = client.complete_json(
         system=SYSTEM_PROMPT,
-        prompt=f"Question: {question}\n\n{build_context(hits)}",
+        prompt=(
+            f"Question: {question}\n\n{build_context(hits)}\n\n"
+            # Al final a proposito, y explicito: despues de varios fragmentos en
+            # espanol el modelo contestaba en espanol una pregunta en ingles.
+            + language_instruction(question)
+            + " Call the sources 'the invoices', never 'excerpts' or 'fragments'."
+        ),
         purpose="rag_answer",
         model=settings.answer_model,
         mock_result={
