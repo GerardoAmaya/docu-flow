@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import json
 import mimetypes
+import os
 import sys
 import time
 import urllib.error
@@ -30,6 +31,20 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "fixtures" / "invoices"
 TERMINAL_STATES = {"completed", "needs_review", "failed"}
+
+# Token de sesion; se llena en main() si la API pide contrasena.
+AUTH: dict[str, str] = {}
+
+
+def login(api: str, password: str) -> None:
+    request = urllib.request.Request(
+        f"{api}/auth/login",
+        data=json.dumps({"password": password}).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=30) as response:
+        AUTH["Authorization"] = f"Bearer {json.load(response)['token']}"
 
 
 def post_file(api: str, path: Path) -> dict:
@@ -48,7 +63,7 @@ def post_file(api: str, path: Path) -> dict:
     request = urllib.request.Request(
         f"{api}/documents",
         data=body,
-        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}", **AUTH},
         method="POST",
     )
     with urllib.request.urlopen(request, timeout=120) as response:
@@ -56,7 +71,8 @@ def post_file(api: str, path: Path) -> dict:
 
 
 def get_json(url: str) -> dict:
-    with urllib.request.urlopen(url, timeout=60) as response:
+    request = urllib.request.Request(url, headers=AUTH)
+    with urllib.request.urlopen(request, timeout=60) as response:
         return json.load(response)
 
 
@@ -102,6 +118,15 @@ def main() -> None:
         health = get_json(f"{api}/health")
     except urllib.error.URLError as exc:
         sys.exit(f"No pude alcanzar {api}/health: {exc}")
+
+    if health.get("auth_enabled"):
+        password = os.environ.get("AUTH_PASSWORD")
+        if not password:
+            sys.exit("La API pide contrasena. Exporta AUTH_PASSWORD antes de correr el seed.")
+        try:
+            login(api, password)
+        except urllib.error.HTTPError as exc:
+            sys.exit(f"Login fallido ({exc.code}). Revisa AUTH_PASSWORD.")
 
     print(f"API: {api}")
     print(f"  pgvector={health.get('pgvector')}  mock_llm={health.get('mock_llm')}")

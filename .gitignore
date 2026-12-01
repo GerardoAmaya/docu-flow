@@ -17,3 +17,4 @@ node_modules/
 frontend/.next/
 frontend/node_modules/
 .env.deploy
+.env.prod

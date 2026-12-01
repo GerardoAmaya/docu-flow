@@ -53,12 +53,68 @@ export interface PageSummary {
   ocr_confidence: number | null;
 }
 
+// --- Sesion ---
+// El token vive en localStorage y viaja como Bearer. No usamos cookie porque
+// la API esta en otro dominio y los navegadores bloquean cookies de terceros.
+const TOKEN_KEY = "docuflow.token";
+
+export function getToken(): string | null {
+  try {
+    return typeof window === "undefined" ? null : localStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setToken(token: string): void {
+  try {
+    localStorage.setItem(TOKEN_KEY, token);
+  } catch {
+    /* modo privado sin storage: la sesion dura lo que la pestana */
+  }
+}
+
+export function clearToken(): void {
+  try {
+    localStorage.removeItem(TOKEN_KEY);
+  } catch {
+    /* nada que limpiar */
+  }
+}
+
+export function authHeaders(): Record<string, string> {
+  const token = getToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+// Un 401 significa token vencido o ausente: volvemos al login.
+export function handleUnauthorized(response: Response): void {
+  if (response.status === 401 && typeof window !== "undefined") {
+    clearToken();
+    if (window.location.pathname !== "/login") window.location.href = "/login";
+  }
+}
+
+export async function login(password: string): Promise<void> {
+  const response = await fetch(`${API_URL}/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ password }),
+  });
+  if (response.status === 401) throw new Error("Contraseña incorrecta.");
+  if (response.status === 429) throw new Error("Demasiados intentos. Espera unos minutos.");
+  if (!response.ok) throw new Error(`Error ${response.status} al iniciar sesión.`);
+  const data = (await response.json()) as { token: string };
+  setToken(data.token);
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_URL}${path}`, {
     ...init,
-    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+    headers: { "Content-Type": "application/json", ...authHeaders(), ...(init?.headers ?? {}) },
     cache: "no-store",
   });
+  handleUnauthorized(response);
   if (!response.ok) {
     const body = await response.text();
     throw new Error(`${response.status} ${response.statusText}: ${body.slice(0, 200)}`);
@@ -85,7 +141,8 @@ export const api = {
     }),
 
   pageImageUrl: (documentId: string, pageNumber: number) =>
-    `${API_URL}/documents/${documentId}/pages/${pageNumber}/image`,
+    // <img> no puede mandar headers, asi que el token va en la URL.
+    `${API_URL}/documents/${documentId}/pages/${pageNumber}/image?token=${encodeURIComponent(getToken() ?? "")}`,
 };
 
 // Etiquetas en el idioma del usuario, no los nombres de columna de la base.

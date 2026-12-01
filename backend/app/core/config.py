@@ -21,6 +21,14 @@ class Settings(BaseSettings):
     page_image_dir: str = "/data/pages"
     max_upload_mb: int = 25
 
+    # --- Autenticacion ---
+    # Contrasena compartida de la demo. Sin ella la API queda abierta: solo
+    # para desarrollo local. Nunca va al repo, solo al .env / al servidor.
+    auth_password: str | None = None
+    # Opcional: secreto para firmar tokens. Si falta, se deriva de la contrasena.
+    auth_secret: str | None = None
+    auth_token_ttl_hours: int = 168
+
     # --- LLM ---
     # Cuando es True el pipeline corre completo sin gastar tokens ni necesitar API key.
     mock_llm: bool = True

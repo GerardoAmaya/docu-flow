@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import "./globals.css";
+import AuthGate, { LogoutButton } from "./auth-gate";
 
 export const metadata: Metadata = {
   title: "DocuFlow",
@@ -40,9 +41,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                 </Link>
               ))}
             </nav>
+            <LogoutButton />
           </div>
         </header>
-        {children}
+        <AuthGate>{children}</AuthGate>
       </body>
     </html>
   );

@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
   API_URL,
+  authHeaders,
+  handleUnauthorized,
   AggregateSummary,
   DocumentSummary,
   ReviewQueueItem,
@@ -70,7 +72,12 @@ export default function HomePage() {
     try {
       const body = new FormData();
       body.append("file", file);
-      const response = await fetch(`${API_URL}/documents`, { method: "POST", body });
+      const response = await fetch(`${API_URL}/documents`, {
+        method: "POST",
+        body,
+        headers: authHeaders(),
+      });
+      handleUnauthorized(response);
       if (!response.ok) throw new Error(await response.text());
       await refresh();
     } catch (err) {

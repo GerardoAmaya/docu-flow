@@ -1,0 +1,44 @@
+# Produccion en una VM e2-micro de GCP (capa gratuita).
+#
+# Postgres sigue en Neon (DATABASE_URL en .env.prod). Redis corre aqui mismo:
+# Celery consulta el broker constantemente y agotaria la cuota gratuita de un
+# Redis gestionado. Caddy pone HTTPS con Let's Encrypt delante de la API.
+services:
+  redis:
+    image: redis:7-alpine
+    command: redis-server --save "" --appendonly no --maxmemory 64mb
+    restart: unless-stopped
+
+  api:
+    build:
+      context: ../../backend
+      args:
+        INSTALL_DEV: "false"
+    env_file: .env.prod
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      STORAGE_DIR: /data/uploads
+      PAGE_IMAGE_DIR: /data/pages
+    volumes:
+      - docuflow-data:/data
+    depends_on:
+      - redis
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:?Define DOMAIN, p. ej. 34-26-167-167.sslip.io}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  docuflow-data:
+  caddy-data:

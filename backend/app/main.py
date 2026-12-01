@@ -1,10 +1,11 @@
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
-from app.api import chat, documents, invoices, pages, search
+from app.api import auth, chat, documents, invoices, pages, search
+from app.core.auth import auth_enabled, require_auth
 from app.core.config import settings
 from app.core.db import engine
 
@@ -32,11 +33,14 @@ app.add_middleware(
 )
 
 
-app.include_router(documents.router)
-app.include_router(pages.router)
-app.include_router(invoices.router)
-app.include_router(search.router)
-app.include_router(chat.router)
+# /health y /auth/login quedan publicos; todo lo demas exige token.
+protected = [Depends(require_auth)]
+app.include_router(auth.router)
+app.include_router(documents.router, dependencies=protected)
+app.include_router(pages.router, dependencies=protected)
+app.include_router(invoices.router, dependencies=protected)
+app.include_router(search.router, dependencies=protected)
+app.include_router(chat.router, dependencies=protected)
 
 
 @app.get("/health", tags=["infra"])
@@ -51,6 +55,7 @@ def health() -> dict:
         "status": "ok",
         "database": "connected",
         "pgvector": bool(has_vector),
+        "auth_enabled": auth_enabled(),
         "mock_llm": settings.mock_llm,
         "embedding_provider": settings.embedding_provider,
         "embedding_dim": settings.embedding_dim,
