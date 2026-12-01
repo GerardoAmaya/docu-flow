@@ -74,6 +74,9 @@ class Settings(BaseSettings):
     extraction_model: str = "claude-haiku-4-5-20251001"
     # Respuestas del chat RAG: bajo volumen, requiere razonar -> modelo fuerte.
     answer_model: str = "claude-sonnet-5"
+    # Analista del panel: elige consultas SQL fijas y redacta con el resultado.
+    # Pocas llamadas cortas por pregunta; el mismo modelo que el chat.
+    analyst_model: str = "claude-sonnet-5"
     llm_max_tokens: int = 4096
 
     # Precio por millon de tokens, por modelo. Consulta claude.com/pricing

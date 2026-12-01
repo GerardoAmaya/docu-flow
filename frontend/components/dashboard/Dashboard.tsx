@@ -31,6 +31,7 @@ import { dashboardApi, type DashboardOverview, type DashboardScope } from "@/lib
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
+import { Analyst } from "./Analyst";
 import { ConfidenceChart } from "./ConfidenceChart";
 import { CostPanel } from "./CostPanel";
 import { FieldReviewChart } from "./FieldReviewChart";
@@ -119,6 +120,8 @@ export function Dashboard() {
           </Button>
         </div>
       </header>
+
+      <Analyst />
 
       {error && (
         <div

@@ -148,3 +148,86 @@ export const dashboardApi = {
   overview: (months = 36, signal?: AbortSignal) =>
     get<DashboardOverview>(`/dashboard/overview?months=${months}`, signal),
 };
+
+// --- Analista IA ---
+
+export type AnalystEvent =
+  | { type: "stage"; stage: "started" | "thinking" | "answering" }
+  | { type: "stage"; stage: "tool"; name: string; label: string };
+
+export interface AnalystInvoice {
+  document_id: string;
+  filename: string;
+  vendor_name: string | null;
+  invoice_number: string | null;
+  issue_date: string | null;
+  total: number | null;
+  currency: string;
+  needs_review: boolean;
+}
+
+export type AnalystChart =
+  | { kind: "monthly"; data: MonthPoint[] }
+  | {
+      kind: "vendors";
+      data: { vendor_name: string; invoice_count: number; total_sum: number; share_of_total: number | null }[];
+    };
+
+export interface AnalystAnswer {
+  question: string;
+  answer: string;
+  steps: { name: string; label: string }[];
+  documents: AnalystInvoice[];
+  chart: AnalystChart | null;
+  quota_remaining: number | null;
+}
+
+/**
+ * Pregunta al analista y recibe las etapas mientras ocurren (NDJSON): cada
+ * consulta que corre llega como un evento, y al final la respuesta.
+ */
+export async function askAnalyst(
+  question: string,
+  history: { question: string; answer: string }[],
+  onEvent: (event: AnalystEvent) => void,
+  signal?: AbortSignal,
+): Promise<AnalystAnswer> {
+  const response = await fetch(`${API_URL}/analyst/ask`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ question, history: history.slice(-4) }),
+    credentials: "same-origin",
+    cache: "no-store",
+    signal,
+  });
+  handleUnauthorized(response);
+  if (!response.ok || !response.body) {
+    let message = `Error ${response.status}`;
+    try {
+      const body = await response.json();
+      if (typeof body?.detail === "string") message = body.detail;
+    } catch {
+      /* sin cuerpo JSON */
+    }
+    throw new ApiError(response.status, message);
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let newline: number;
+    while ((newline = buffer.indexOf("\n")) >= 0) {
+      const line = buffer.slice(0, newline).trim();
+      buffer = buffer.slice(newline + 1);
+      if (!line) continue;
+      const event = JSON.parse(line);
+      if (event.type === "stage") onEvent(event as AnalystEvent);
+      else if (event.type === "result") return event.data as AnalystAnswer;
+      else if (event.type === "error") throw new ApiError(500, event.message);
+    }
+  }
+  throw new ApiError(500, "La respuesta se cortó antes de terminar.");
+}

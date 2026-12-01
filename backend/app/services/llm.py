@@ -145,22 +145,45 @@ class LLMClient:
             was_mocked=False,
         )
 
+    def create_message(self, *, purpose: str, model: str, **params):
+        """Una llamada cruda a messages.create, registrada igual que las demas.
+
+        Para los flujos con herramientas, donde el que llama maneja el ciclo
+        y necesita el mensaje completo (bloques tool_use incluidos), no solo
+        un JSON. No tiene modo mock: quien llama decide que hacer sin red.
+        """
+        started = time.perf_counter()
+        try:
+            message = self._send(model=model, **params)
+        except Exception as exc:
+            latency_ms = int((time.perf_counter() - started) * 1000)
+            self._record(purpose, model, 0, 0, latency_ms, error=str(exc)[:2000])
+            raise
+        latency_ms = int((time.perf_counter() - started) * 1000)
+        self._record(
+            purpose, model, message.usage.input_tokens, message.usage.output_tokens, latency_ms
+        )
+        return message
+
+    def _call_api(self, *, system: str, prompt: str, model: str):
+        return self._send(
+            model=model,
+            max_tokens=settings.llm_max_tokens,
+            system=system,
+            messages=[{"role": "user", "content": prompt}],
+        )
+
     @retry(
         retry=retry_if_exception_type(TransientLLMError),
         stop=stop_after_attempt(4),
         wait=wait_exponential(multiplier=1, min=2, max=20),
         reraise=True,
     )
-    def _call_api(self, *, system: str, prompt: str, model: str):
+    def _send(self, **params):
         import anthropic
 
         try:
-            return self._anthropic().messages.create(
-                model=model,
-                max_tokens=settings.llm_max_tokens,
-                system=system,
-                messages=[{"role": "user", "content": prompt}],
-            )
+            return self._anthropic().messages.create(**params)
         except (anthropic.RateLimitError, anthropic.APIStatusError) as exc:
             # 429 y 5xx son transitorios; el backoff exponencial los absorbe.
             status = getattr(exc, "status_code", None)
