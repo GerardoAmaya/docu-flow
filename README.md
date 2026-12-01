@@ -19,6 +19,9 @@ tablas de Postgres con un score de confianza por campo, marca los dudosos para
 revisión humana, y te deja preguntarle en lenguaje natural: al chat, con citas a
 la página exacta, y al **Analista IA** del panel, con cifras exactas sacadas de
 consultas SQL ("¿cuál fue el mes más alto?").
+Todo se descarga en un **Excel** listo para el contador: resumen con
+indicadores y gráficos nativos, tabla de facturas con filtros, totales por mes
+y por proveedor, y el detalle de cada línea.
 
 **[Demo en vivo](https://docu-flow-nine-xi.vercel.app)** · [API y documentación](https://34-26-167-167.sslip.io/docs)
 
@@ -292,6 +295,17 @@ decodifica los JPEG ya reducidos y rechaza imágenes de más de 60 megapíxeles
 leyendo solo la cabecera. Cada revisor tiene cupos de facturas, páginas, peso y
 preguntas por día que el admin ajusta en el panel de administración.
 
+### Un Excel que se recalcula solo
+
+`GET /invoices/export.xlsx` arma cinco hojas con XlsxWriter: resumen con
+tarjetas y gráficos nativos de Excel, facturas en una tabla con filtros, totales
+por mes (sin saltarse meses vacíos) y por proveedor, y el detalle de líneas. Los
+resúmenes son fórmulas `SUMIFS` sobre la hoja de facturas, así que corregir un
+total en el Excel actualiza los gráficos; cada fórmula lleva además su valor ya
+calculado para que la vista previa del correo o del teléfono no muestre ceros.
+Solo se suma la moneda principal y el formato no depende del estilo de tabla,
+así se ve igual en Excel, Numbers, LibreOffice y Google Sheets.
+
 ### Una fila por llamada al modelo
 
 `llm_calls` guarda tokens, costo estimado y latencia de cada invocación. Permite
@@ -313,6 +327,7 @@ lugar de una estimación, que es la primera pregunta de quien firma el cheque.
 | `POST` | `/chat` · `/chat/stream` | RAG con citas verificadas; la versión stream emite cada etapa |
 | `POST` | `/analyst/ask` | Analista: tool use sobre consultas SQL fijas, por etapas (NDJSON) |
 | `GET` | `/dashboard/overview` | Todo lo que dibuja el panel, filtrado por quien mira |
+| `GET` | `/invoices/export.xlsx` | Excel con resumen, gráficos, facturas, totales y detalle |
 | `GET` | `/invoices/summary` | Agregados SQL sobre las facturas visibles |
 | `GET` | `/invoices/vendors` | Proveedores deduplicados |
 | `GET` | `/stats/cost` | Costo, latencia y volumen de llamadas |

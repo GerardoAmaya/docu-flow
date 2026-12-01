@@ -34,6 +34,7 @@ import {
   StatusPill,
   ago,
 } from "@/components/docs/Status";
+import { ExportButton } from "@/components/ExportButton";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -256,11 +257,14 @@ export default function HomePage() {
           </p>
         </div>
         <div className="flex flex-col items-end gap-1.5">
-          <UploadButton
-            canUpload={can("upload")}
-            uploading={uploading}
-            onPick={(files) => upload(files)}
-          />
+          <div className="flex items-center gap-2">
+            {documents.length > 0 && <ExportButton className="h-10 px-3" />}
+            <UploadButton
+              canUpload={can("upload")}
+              uploading={uploading}
+              onPick={(files) => upload(files)}
+            />
+          </div>
           {profile?.upload_quota?.limit != null && (
             <p className="figure text-xs text-muted-foreground">
               {profile.upload_quota.used} de {profile.upload_quota.limit} facturas

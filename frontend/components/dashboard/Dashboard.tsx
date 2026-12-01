@@ -25,6 +25,7 @@ import {
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { ExportButton } from "@/components/ExportButton";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { dashboardApi, type DashboardOverview, type DashboardScope } from "@/lib/dashboard-api";
@@ -105,6 +106,7 @@ export function Dashboard() {
               {scope.label}
             </span>
           )}
+          <ExportButton disabled={loading} />
           <Button
             variant="outline"
             size="sm"
