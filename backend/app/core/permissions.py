@@ -23,6 +23,8 @@ class Permission(str, enum.Enum):
     reprocess = "reprocess"
     chat = "chat"
     manage_users = "manage_users"
+    # Borrar documentos de cualquiera para liberar disco. Solo admin.
+    delete_documents = "delete_documents"
 
 
 _REVIEWER = {
@@ -37,7 +39,9 @@ _REVIEWER = {
 # frontend sin llamar a la API: la cuenta es compartida y lo que uno guarde
 # lo veria el siguiente visitante.
 _PERMISSIONS: dict[str, frozenset[Permission]] = {
-    Role.admin.value: frozenset(_REVIEWER | {Permission.manage_users}),
+    Role.admin.value: frozenset(
+        _REVIEWER | {Permission.manage_users, Permission.delete_documents}
+    ),
     Role.reviewer.value: frozenset(_REVIEWER),
     Role.demo.value: frozenset({Permission.view, Permission.chat}),
 }

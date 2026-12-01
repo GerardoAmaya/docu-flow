@@ -13,6 +13,10 @@
 import {
   Clock,
   Eye,
+  FileStack,
+  Gauge,
+  HardDrive,
+  Trash2,
   LoaderCircle,
   MailPlus,
   MessageSquareText,
@@ -22,7 +26,6 @@ import {
   SquarePen,
   UserCheck,
   UserX,
-  UsersRound,
   Wallet,
 } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
@@ -51,15 +54,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
-import { adminApi, type AdminOverview, type AdminUser } from "@/lib/api";
+import { adminApi, bytes, type AdminOverview, type AdminUser, type QuotaChanges } from "@/lib/api";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
@@ -90,35 +86,11 @@ function ago(iso: string): string {
 const usd = (v: number) =>
   `$${v.toLocaleString("es-SV", { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`;
 
-export function AdminPanel({
-  open,
-  onOpenChange,
-}: {
-  open: boolean;
-  onOpenChange: (v: boolean) => void;
-}) {
+/** Personas con acceso, sus roles y sus cupos. Va en la pestaña de /admin. */
+export function PeopleSection() {
   const { profile, can } = useSession();
   if (!profile || !can("manage_users")) return null;
-  return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent
-        side="right"
-        className="gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl"
-      >
-        <SheetHeader className="border-b px-5 py-4">
-          <SheetTitle className="flex items-center gap-2">
-            <UsersRound className="size-4 text-primary" aria-hidden />
-            Usuarios y consumo
-          </SheetTitle>
-          <SheetDescription>
-            Quién puede entrar a DocuFlow. Autorizar un correo no le manda nada: solo lo deja
-            pasar cuando entre con Google.
-          </SheetDescription>
-        </SheetHeader>
-        {open && <Content myEmail={profile.email} />}
-      </SheetContent>
-    </Sheet>
-  );
+  return <Content myEmail={profile.email} />;
 }
 
 function Content({ myEmail }: { myEmail: string }) {
@@ -164,7 +136,7 @@ function Content({ myEmail }: { myEmail: string }) {
         : all.filter((u) => u.is_active && u.role === f).length;
 
   return (
-    <div className="space-y-5 overflow-y-auto px-5 py-5">
+    <div className="space-y-5">
       {overview ? <Overview data={overview} /> : <Skeleton className="h-28 w-full rounded-2xl" />}
 
       <Authorize onDone={refresh} />
@@ -267,7 +239,7 @@ function Overview({ data }: { data: AdminOverview }) {
     : 0;
   const hot = pct >= 80;
   return (
-    <div className="grid gap-3 sm:grid-cols-2">
+    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
       <div className="relative overflow-hidden rounded-2xl border bg-card p-4">
         <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
           <Eye className="size-3.5" aria-hidden />
@@ -316,6 +288,56 @@ function Overview({ data }: { data: AdminOverview }) {
           Las respuestas con Sonnet suman solo si su precio está configurado.
         </p>
       </div>
+      <Storage data={data.storage} />
+    </div>
+  );
+}
+
+/** El disco de la VM: cuanto queda y cuanto es de DocuFlow. */
+function Storage({ data }: { data: AdminOverview["storage"] }) {
+  const still = useReducedMotion();
+  const usedPct = data.total_bytes ? (data.used_bytes / data.total_bytes) * 100 : 0;
+  const oursPct = data.total_bytes
+    ? ((data.uploads_bytes + data.pages_bytes) / data.total_bytes) * 100
+    : 0;
+  const tight = usedPct >= 85;
+  return (
+    <div className="relative overflow-hidden rounded-2xl border bg-card p-4 sm:col-span-2 lg:col-span-1">
+      <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+        <HardDrive className="size-3.5" aria-hidden />
+        Disco del servidor
+        <span
+          className={cn(
+            "ml-auto rounded-full px-1.5 py-px text-[10px]",
+            tight ? "bg-resaltador/40 text-atencion-tinta" : "bg-verificado/15 text-verificado",
+          )}
+        >
+          {tight ? "Casi lleno" : "Con espacio"}
+        </span>
+      </div>
+      <p className="mt-2 flex items-baseline gap-1.5">
+        <span className="figure text-2xl font-semibold">{bytes(data.free_bytes)}</span>
+        <span className="text-sm text-muted-foreground">libres de {bytes(data.total_bytes)}</span>
+      </p>
+      {/* Dos capas: lo que ocupa todo el sistema y, encima, lo de DocuFlow. */}
+      <div className="relative mt-3 h-1.5 overflow-hidden rounded-full bg-foreground/8">
+        <motion.div
+          initial={still ? false : { width: 0 }}
+          animate={{ width: `${usedPct}%` }}
+          transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }}
+          className={cn("absolute inset-y-0 left-0 rounded-full", tight ? "bg-resaltador" : "bg-primary/35")}
+        />
+        <motion.div
+          initial={still ? false : { width: 0 }}
+          animate={{ width: `${Math.max(oursPct, data.uploads_bytes ? 1 : 0)}%` }}
+          transition={{ duration: 0.8, delay: 0.1, ease: [0.16, 1, 0.3, 1] }}
+          className="absolute inset-y-0 left-0 rounded-full bg-primary"
+        />
+      </div>
+      <p className="mt-2 text-xs text-muted-foreground">
+        {data.documents} documentos: {bytes(data.uploads_bytes)} en originales y{" "}
+        {bytes(data.pages_bytes)} en imágenes de página.
+      </p>
     </div>
   );
 }
@@ -448,14 +470,36 @@ function UserCard({
 }) {
   const still = useReducedMotion();
   const [confirm, setConfirm] = useState(false);
+  const [purge, setPurge] = useState(false);
   const [pending, setPending] = useState(false);
+
+  async function purgeAll() {
+    setPending(true);
+    try {
+      const r = await adminApi.purge(user.id);
+      toast.success(`${r.deleted} ${r.deleted === 1 ? "factura borrada" : "facturas borradas"}`, {
+        description:
+          `Se liberaron ${bytes(r.freed_bytes)}.` +
+          (r.skipped ? ` ${r.skipped} se estaban leyendo y quedaron.` : ""),
+      });
+      onChange();
+    } catch (err) {
+      toast.error("No se pudo vaciar", {
+        description: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setPending(false);
+    }
+  }
   const name = user.display_name ?? user.email.split("@")[0];
 
-  async function change(changes: { role?: AssignableRole; is_active?: boolean }) {
+  async function change(changes: { role?: AssignableRole; is_active?: boolean } & QuotaChanges) {
     setPending(true);
     try {
       const updated = await adminApi.update(user.id, changes);
-      if (changes.is_active === false) toast.success("Acceso quitado", { description: updated.email });
+      if ("max_documents" in changes || "chat_per_day" in changes)
+        toast.success("Cupos actualizados", { description: updated.email });
+      else if (changes.is_active === false) toast.success("Acceso quitado", { description: updated.email });
       else if (changes.is_active === true) toast.success("Acceso devuelto", { description: updated.email });
       else toast.success(`Ahora es de ${ROLE_TEXT[updated.role].toLowerCase()}`, { description: updated.email });
       onChange();
@@ -541,6 +585,35 @@ function UserCard({
         </span>
       </div>
 
+      <Quotas user={user} disabled={pending} onSave={(q) => change(q)} onPurge={() => setPurge(true)} />
+
+      <AlertDialog open={purge} onOpenChange={setPurge}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <span className="mb-1 flex size-11 items-center justify-center rounded-full bg-destructive/10 text-destructive">
+              <Trash2 className="size-5" aria-hidden />
+            </span>
+            <AlertDialogTitle>
+              ¿Borramos {user.documents === 1 ? "la factura" : `las ${user.documents} facturas`} de {name}?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              Se van los archivos, las imágenes de página, lo extraído y lo corregido. No se puede
+              deshacer. Su cuenta sigue con acceso y su cupo vuelve a cero; el gasto ya hecho queda
+              en el historial.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Mejor no</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-white hover:bg-destructive/90"
+              onClick={purgeAll}
+            >
+              Borrar todo
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       <AlertDialog open={confirm} onOpenChange={setConfirm}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -560,6 +633,159 @@ function UserCard({
         </AlertDialogContent>
       </AlertDialog>
     </motion.li>
+  );
+}
+
+/**
+ * Cuanto puede gastar esta persona: facturas en total y preguntas por dia.
+ * Vacio = el valor por defecto de su rol, que cambia con la configuracion.
+ */
+function Quotas({
+  user,
+  disabled,
+  onSave,
+  onPurge,
+}: {
+  user: AdminUser;
+  disabled: boolean;
+  onSave: (changes: QuotaChanges) => void;
+  onPurge: () => void;
+}) {
+  const still = useReducedMotion();
+  const [editing, setEditing] = useState(false);
+  const [docs, setDocs] = useState("");
+  const [chat, setChat] = useState("");
+
+  function open() {
+    setDocs(user.max_documents_custom && user.max_documents != null ? String(user.max_documents) : "");
+    setChat(user.chat_per_day_custom ? String(user.chat_per_day) : "");
+    setEditing(true);
+  }
+
+  const parse = (v: string) => (v.trim() === "" ? null : Math.max(0, Math.floor(Number(v))));
+  const valid = [docs, chat].every((v) => v.trim() === "" || Number.isFinite(Number(v)));
+
+  const limit = user.max_documents;
+  const pct = limit ? Math.min(100, (user.documents / limit) * 100) : 0;
+  const full = limit != null && user.documents >= limit;
+
+  return (
+    <div className="rounded-xl bg-muted/50 p-3">
+      <div className="flex items-center gap-3 text-xs">
+        <span className="flex min-w-0 flex-1 flex-col gap-1.5">
+          <span className="flex items-center gap-1.5 text-muted-foreground">
+            <FileStack className="size-3.5" aria-hidden />
+            Facturas
+            <span className={cn("figure ml-auto font-medium whitespace-nowrap", full ? "text-atencion-tinta" : "text-foreground")}>
+              {user.documents}
+              {limit != null ? ` / ${limit}` : " · sin tope"}
+            </span>
+          </span>
+          {limit != null && (
+            <span className="h-1 overflow-hidden rounded-full bg-foreground/8">
+              <motion.span
+                initial={still ? false : { width: 0 }}
+                animate={{ width: `${pct}%` }}
+                transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
+                className={cn("block h-full rounded-full", full ? "bg-resaltador" : "bg-primary")}
+              />
+            </span>
+          )}
+        </span>
+        <span className="flex shrink-0 items-center gap-1.5 text-muted-foreground" title="Preguntas al chat por día">
+          <Gauge className="size-3.5" aria-hidden />
+          <span className="figure font-medium text-foreground">{user.chat_per_day}</span>/día
+        </span>
+        {!editing && (
+          <span className="flex shrink-0 items-center">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-7 px-2 text-xs"
+              disabled={disabled}
+              onClick={open}
+            >
+              Cupos
+            </Button>
+            {user.documents > 0 && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="size-7 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                disabled={disabled}
+                onClick={onPurge}
+                aria-label={`Borrar las facturas de ${user.email}`}
+                title="Vaciar su espacio"
+              >
+                <Trash2 className="size-3.5" />
+              </Button>
+            )}
+          </span>
+        )}
+      </div>
+      {user.max_pages != null && !editing && (
+        <p className="mt-1.5 text-[11px] text-muted-foreground">
+          Hasta {user.max_pages} páginas por archivo
+          {!user.max_documents_custom && !user.chat_per_day_custom && " · cupos por defecto"}
+        </p>
+      )}
+
+      <AnimatePresence initial={false}>
+        {editing && (
+          <motion.form
+            initial={still ? false : { height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={still ? undefined : { height: 0, opacity: 0 }}
+            transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+            className="overflow-hidden"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!valid) return;
+              onSave({ max_documents: parse(docs), chat_per_day: parse(chat) });
+              setEditing(false);
+            }}
+          >
+            <div className="grid grid-cols-2 gap-2 pt-3">
+              <label className="space-y-1 text-[11px] text-muted-foreground">
+                Facturas en total
+                <Input
+                  type="number"
+                  min={0}
+                  inputMode="numeric"
+                  placeholder={user.role === "admin" ? "Sin tope" : "Por defecto"}
+                  value={docs}
+                  onChange={(e) => setDocs(e.target.value)}
+                  className="figure h-8 bg-background text-sm"
+                />
+              </label>
+              <label className="space-y-1 text-[11px] text-muted-foreground">
+                Preguntas por día
+                <Input
+                  type="number"
+                  min={0}
+                  inputMode="numeric"
+                  placeholder="Por defecto"
+                  value={chat}
+                  onChange={(e) => setChat(e.target.value)}
+                  className="figure h-8 bg-background text-sm"
+                />
+              </label>
+            </div>
+            <div className="mt-2 flex items-center justify-end gap-1.5">
+              <span className="mr-auto text-[11px] text-muted-foreground">Vacío = valor por defecto</span>
+              <Button type="button" variant="ghost" size="sm" className="h-7 text-xs" onClick={() => setEditing(false)}>
+                Cancelar
+              </Button>
+              <Button type="submit" size="sm" className="h-7 text-xs" disabled={!valid || disabled}>
+                Guardar
+              </Button>
+            </div>
+          </motion.form>
+        )}
+      </AnimatePresence>
+    </div>
   );
 }
 

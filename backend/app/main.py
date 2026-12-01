@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from starlette.middleware.sessions import SessionMiddleware
 
-from app.api import auth, chat, documents, invoices, pages, search, users
+from app.api import auth, chat, dashboard, documents, invoices, pages, search, users
 from app.core.auth import ensure_demo_user, require, seed_admins
 from app.core.config import settings
 from app.core.db import SessionLocal, engine
@@ -75,6 +75,7 @@ app.include_router(documents.router, dependencies=can_view)
 app.include_router(pages.router, dependencies=can_view)
 app.include_router(invoices.router, dependencies=can_view)
 app.include_router(search.router, dependencies=can_view)
+app.include_router(dashboard.router, dependencies=can_view)
 app.include_router(chat.router)
 
 

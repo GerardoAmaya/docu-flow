@@ -64,7 +64,7 @@ def _shard_path(content_hash: str, extension: str) -> Path:
     return base / content_hash[:2] / content_hash[2:4] / f"{content_hash}{extension}"
 
 
-def store_upload(stream: BinaryIO) -> StoredFile:
+def store_upload(stream: BinaryIO, max_mb: int | None = None) -> StoredFile:
     """Guarda el stream a disco calculando sha256 en el mismo paso.
 
     Escribimos primero a un temporal porque el nombre final depende del hash,
@@ -76,7 +76,8 @@ def store_upload(stream: BinaryIO) -> StoredFile:
         raise UnsupportedFileType("Empty file.")
     mime_type = detect_mime_type(header)
 
-    max_bytes = settings.max_upload_mb * 1024 * 1024
+    max_mb = max_mb or settings.max_upload_mb
+    max_bytes = max_mb * 1024 * 1024
     hasher = hashlib.sha256()
     hasher.update(header)
     size = len(header)
@@ -91,7 +92,9 @@ def store_upload(stream: BinaryIO) -> StoredFile:
             while chunk := stream.read(CHUNK_SIZE):
                 size += len(chunk)
                 if size > max_bytes:
-                    raise FileTooLarge(f"File exceeds the {settings.max_upload_mb} MB limit.")
+                    raise FileTooLarge(
+                        f"El archivo pesa más de {max_mb} MB, el máximo por archivo."
+                    )
                 hasher.update(chunk)
                 out.write(chunk)
 
@@ -114,3 +117,45 @@ def store_upload(stream: BinaryIO) -> StoredFile:
         )
     finally:
         tmp_path.unlink(missing_ok=True)
+
+
+def count_pages(path: str, mime_type: str) -> int:
+    """Paginas que el pipeline va a procesar: las de un PDF, o 1 si es imagen.
+
+    Lo mismo que hace ocr.rasterize, contado antes de encolar para poder
+    rechazar un PDF enorme sin gastar un solo token.
+    """
+    if mime_type != "application/pdf":
+        _check_image_size(path)
+        return 1
+    import pypdfium2 as pdfium
+
+    try:
+        pdf = pdfium.PdfDocument(path)
+    except pdfium.PdfiumError as exc:
+        raise UnsupportedFileType("The PDF could not be opened (damaged?).") from exc
+    try:
+        return len(pdf)
+    finally:
+        pdf.close()
+
+
+def _check_image_size(path: str) -> None:
+    """Rechaza imagenes con demasiados pixeles sin decodificarlas.
+
+    Image.open solo lee la cabecera: es gratis aunque la imagen sea enorme.
+    Un PNG de 20 MB puede ser 20000 x 20000 pixeles, 1.2 GB al abrirlo.
+    """
+    from PIL import Image
+
+    try:
+        with Image.open(path) as image:
+            width, height = image.size
+    except (OSError, Image.DecompressionBombError) as exc:
+        raise UnsupportedFileType("La imagen no se pudo abrir.") from exc
+    megapixels = width * height / 1_000_000
+    if megapixels > settings.max_image_megapixels:
+        raise FileTooLarge(
+            f"La imagen tiene {megapixels:.0f} megapíxeles; el máximo es "
+            f"{settings.max_image_megapixels}. Redúcela o tómala con menos resolución."
+        )

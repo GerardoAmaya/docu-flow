@@ -3,29 +3,47 @@
 from __future__ import annotations
 
 import uuid
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.auth import require
+from app.core import quotas
+from app.core.auth import CurrentUser, require
 from app.core.db import get_db
-from app.core.permissions import Permission
-from app.models import Document, DocumentStatus
+from app.core.permissions import Permission, Role
+from app.core.scope import scope_for, visible_document
+from app.models import Document, DocumentStatus, User
 from app.schemas import DocumentList, DocumentSummary, UploadResponse
 from app.services.storage import (
     FileTooLarge,
+    StoredFile,
     UnsupportedFileType,
+    count_pages,
     store_upload,
 )
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
 
+def _discard(db: Session, stored: StoredFile) -> None:
+    """Borra un archivo rechazado, si ningun documento lo usa.
+
+    Los archivos se guardan por hash: el mismo PDF de otra persona vive en la
+    misma ruta y no se toca.
+    """
+    in_use = db.scalar(
+        select(func.count()).where(Document.storage_path == stored.storage_path)
+    )
+    if not in_use:
+        Path(stored.storage_path).unlink(missing_ok=True)
+
+
 @router.post("", response_model=UploadResponse, status_code=status.HTTP_201_CREATED)
 def upload_document(
     file: UploadFile = File(...),
-    _: object = Depends(require(Permission.upload)),
+    user: User = Depends(require(Permission.upload)),
     db: Session = Depends(get_db),
 ) -> UploadResponse:
     """Recibe un archivo, lo deduplica por hash y encola su procesamiento.
@@ -33,18 +51,53 @@ def upload_document(
     Subir el mismo archivo dos veces devuelve el documento original con
     `duplicate: true` en vez de un error. Asi el cliente puede reintentar
     una subida fallida sin miedo a crear registros repetidos.
+
+    Los cupos se miden despues de guardar el archivo (hace falta abrirlo para
+    contar paginas) y, si no pasa, se borra.
     """
+    # Bloquea la fila de quien sube: veinte subidas en paralelo veian todas
+    # "me quedan 2" y entraban las veinte.
+    db.execute(select(User.id).where(User.id == user.id).with_for_update())
+
     try:
-        stored = store_upload(file.file)
+        stored = store_upload(file.file, max_mb=quotas.upload_mb_limit(user))
     except UnsupportedFileType as exc:
         raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, str(exc)) from exc
     except FileTooLarge as exc:
         raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, str(exc)) from exc
 
-    existing = db.scalar(select(Document).where(Document.content_hash == stored.content_hash))
+    existing = db.scalar(
+        select(Document).where(
+            Document.owner_id == user.id, Document.content_hash == stored.content_hash
+        )
+    )
     if existing is not None:
         return UploadResponse(
             document=DocumentSummary.model_validate(existing), duplicate=True
+        )
+
+    limit = quotas.document_limit(user)
+    if limit is not None and quotas.documents_used(db, user) >= limit:
+        _discard(db, stored)
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            f"Llegaste al límite de {limit} documentos de tu cuenta.",
+        )
+
+    try:
+        pages = count_pages(stored.storage_path, stored.mime_type)
+    except UnsupportedFileType as exc:
+        _discard(db, stored)
+        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, str(exc)) from exc
+    except FileTooLarge as exc:
+        _discard(db, stored)
+        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, str(exc)) from exc
+    max_pages = quotas.page_limit(user)
+    if max_pages is not None and pages > max_pages:
+        _discard(db, stored)
+        raise HTTPException(
+            status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            f"El archivo tiene {pages} páginas; el máximo por archivo es {max_pages}.",
         )
 
     document = Document(
@@ -54,6 +107,9 @@ def upload_document(
         content_hash=stored.content_hash,
         storage_path=stored.storage_path,
         status=DocumentStatus.pending,
+        owner_id=user.id,
+        # Lo que sube un admin es la vitrina del demo; lo de un revisor, nunca.
+        showcase=user.role == Role.admin.value,
     )
     db.add(document)
     db.commit()
@@ -70,53 +126,70 @@ def upload_document(
 
 @router.get("", response_model=DocumentList)
 def list_documents(
+    user: CurrentUser,
     status_filter: DocumentStatus | None = Query(default=None, alias="status"),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
 ) -> DocumentList:
     """Lista documentos, del mas reciente al mas antiguo."""
-    conditions = []
+    conditions = [scope_for(user).condition()]
     if status_filter is not None:
         conditions.append(Document.status == status_filter)
 
     total = db.scalar(select(func.count()).select_from(Document).where(*conditions)) or 0
 
-    rows = db.scalars(
-        select(Document)
+    rows = db.execute(
+        select(Document, User.email)
+        .outerjoin(User, User.id == Document.owner_id)
         .where(*conditions)
         .order_by(Document.uploaded_at.desc())
         .limit(limit)
         .offset(offset)
     ).all()
 
-    return DocumentList(
-        items=[DocumentSummary.model_validate(row) for row in rows],
-        total=total,
-        limit=limit,
-        offset=offset,
-    )
+    is_admin = user.role == Role.admin.value
+    items = []
+    for document, owner_email in rows:
+        item = DocumentSummary.model_validate(document)
+        if is_admin and document.owner_id != user.id:
+            item.owner_email = owner_email
+        items.append(item)
+
+    return DocumentList(items=items, total=total, limit=limit, offset=offset)
 
 
 @router.get("/{document_id}", response_model=DocumentSummary)
-def get_document(document_id: uuid.UUID, db: Session = Depends(get_db)) -> DocumentSummary:
+def get_document(
+    document_id: uuid.UUID, user: CurrentUser, db: Session = Depends(get_db)
+) -> DocumentSummary:
+    return DocumentSummary.model_validate(visible_document(db, user, document_id))
+
+
+@router.delete("/{document_id}")
+def delete_one(
+    document_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    _: User = Depends(require(Permission.delete_documents)),
+) -> dict:
+    """Borra un documento de cualquier cuenta y libera su espacio. Solo admin."""
+    from app.services.cleanup import delete_checked
+
     document = db.get(Document, document_id)
     if document is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Document not found.")
-    return DocumentSummary.model_validate(document)
+    return {"deleted": 1, "freed_bytes": delete_checked(db, document)}
 
 
 @router.post("/{document_id}/reprocess", response_model=DocumentSummary)
 def reprocess_document(
     document_id: uuid.UUID,
     db: Session = Depends(get_db),
-    _: object = Depends(require(Permission.reprocess)),
+    user: User = Depends(require(Permission.reprocess)),
 ) -> DocumentSummary:
     """Reencola un documento. Util cuando mejoras el prompt de extraccion
     y queres volver a correr el pipeline sin resubir el archivo."""
-    document = db.get(Document, document_id)
-    if document is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Document not found.")
+    document = visible_document(db, user, document_id)
 
     document.status = DocumentStatus.pending
     document.error_message = None

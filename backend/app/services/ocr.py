@@ -4,6 +4,7 @@ bounding boxes and confidence scores."""
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -11,9 +12,13 @@ import cv2
 import numpy as np
 import pypdfium2 as pdfium
 import pytesseract
-from PIL import Image
+from PIL import Image, ImageOps
 
 from app.core.config import settings
+
+# Pillow corta las imagenes absurdas (bombas de descompresion) a partir del
+# doble de este valor. La subida ya rechaza lo que pase de este tope.
+Image.MAX_IMAGE_PIXELS = settings.max_image_megapixels * 1_000_000
 
 logger = logging.getLogger(__name__)
 
@@ -54,35 +59,50 @@ class OcrPage:
     words: list[OcrWord] = field(default_factory=list)
 
 
-def rasterize(source_path: str, output_dir: Path) -> list[tuple[int, Path, Image.Image]]:
-    """Convierte el documento en una imagen PIL por pagina.
+def rasterize(source_path: str, output_dir: Path) -> Iterator[tuple[int, Path, Image.Image]]:
+    """Convierte el documento en una imagen PIL por pagina, de a una.
+
+    Generador a proposito: una lista con las diez paginas de un PDF a 300 dpi
+    son ~250 MB vivos a la vez, y la VM tiene 1 GB. Asi solo existe en memoria
+    la pagina que se esta leyendo.
 
     Para PDFs usamos pypdfium2 en vez de pdf2image: renderiza en proceso,
     sin lanzar un binario externo por pagina, y es varias veces mas rapido.
     """
     output_dir.mkdir(parents=True, exist_ok=True)
     path = Path(source_path)
-    results: list[tuple[int, Path, Image.Image]] = []
+    max_side = settings.ocr_max_side_px
 
     if path.suffix.lower() == ".pdf":
         pdf = pdfium.PdfDocument(str(path))
         try:
-            # pypdfium2 mide en puntos (72 por pulgada); scale convierte a DPI.
-            scale = settings.ocr_dpi / 72
             for index in range(len(pdf)):
-                image = pdf[index].render(scale=scale).to_pil().convert("RGB")
+                page = pdf[index]
+                # pypdfium2 mide en puntos (72 por pulgada); scale convierte a
+                # DPI. Una pagina declarada gigante se renderiza a max_side.
+                width_pt, height_pt = page.get_size()
+                scale = min(settings.ocr_dpi / 72, max_side / max(width_pt, height_pt, 1))
+                image = page.render(scale=scale).to_pil().convert("RGB")
+                page.close()
                 image_path = output_dir / f"p{index + 1:04d}.jpg"
                 image.save(image_path, "JPEG", quality=85, optimize=True)
-                results.append((index + 1, image_path, image))
+                yield index + 1, image_path, image
+                del image
         finally:
             pdf.close()
     else:
-        image = Image.open(path).convert("RGB")
+        with Image.open(path) as source:
+            # JPEG puede decodificar ya reducido (1/2, 1/4, 1/8): una foto de
+            # 48 MP nunca llega a ocupar su tamano completo en memoria.
+            source.draft("RGB", (max_side, max_side))
+            # Las fotos de celular vienen de lado con una marca EXIF; sin
+            # girarlas, Tesseract lee renglones verticales y no entiende nada.
+            image = ImageOps.exif_transpose(source).convert("RGB")
+        if max(image.size) > max_side:
+            image.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
         image_path = output_dir / "p0001.jpg"
         image.save(image_path, "JPEG", quality=85, optimize=True)
-        results.append((1, image_path, image))
-
-    return results
+        yield 1, image_path, image
 
 
 def preprocess(image: Image.Image) -> Image.Image:
@@ -185,5 +205,7 @@ def ocr_document(source_path: str, document_id: str) -> list[OcrPage]:
                 words=words,
             )
         )
+        # Suelta la pagina antes de rasterizar la siguiente.
+        del image, cleaned
 
     return pages

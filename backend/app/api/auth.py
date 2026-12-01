@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
-from app.core import rate_limit
+from app.core import quotas, rate_limit
 from app.core.auth import (
     SESSION_VISITOR,
     CurrentUser,
@@ -20,7 +20,7 @@ from app.core.auth import (
 )
 from app.core.config import settings
 from app.core.db import get_db
-from app.core.permissions import Role, permissions_for
+from app.core.permissions import Permission, Role, permissions_for
 from app.models import User
 
 log = logging.getLogger("docuflow.auth")
@@ -179,7 +179,7 @@ def chat_quota(request: Request, db: Session, user: User) -> dict:
         db,
         scope="chat_user",
         key=str(user.id),
-        limit=settings.user_chat_per_day,
+        limit=quotas.chat_limit(user),
         window_seconds=rate_limit.DAY,
         zone=zone,
     )
@@ -194,4 +194,8 @@ def profile(request: Request, db: Session, user: User) -> dict:
         "picture_url": user.picture_url,
         "permissions": sorted(p.value for p in permissions_for(user.role)),
         "chat_quota": chat_quota(request, db, user),
+        # Solo quien puede subir: cuantas facturas lleva y cuantas le quedan.
+        "upload_quota": quotas.upload_quota(db, user)
+        if Permission.upload in permissions_for(user.role)
+        else None,
     }

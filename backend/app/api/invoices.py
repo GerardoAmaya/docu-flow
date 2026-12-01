@@ -10,9 +10,10 @@ from sqlalchemy import func, select
 from sqlalchemy import text as sql_text
 from sqlalchemy.orm import Session
 
-from app.core.auth import require
+from app.core.auth import CurrentUser, require
 from app.core.db import get_db
-from app.core.permissions import Permission
+from app.core.permissions import Permission, Role
+from app.core.scope import scope_for, visible_document
 from app.models import Document, ExtractedField, Invoice, LLMCall, User
 from app.schemas import (
     AggregateSummary,
@@ -48,7 +49,10 @@ INVOICE_COLUMNS: dict[str, str] = {
 
 
 @router.get("/documents/{document_id}/invoice", response_model=InvoiceDetail)
-def get_invoice(document_id: uuid.UUID, db: Session = Depends(get_db)) -> InvoiceDetail:
+def get_invoice(
+    document_id: uuid.UUID, user: CurrentUser, db: Session = Depends(get_db)
+) -> InvoiceDetail:
+    visible_document(db, user, document_id)
     invoice = db.scalar(select(Invoice).where(Invoice.document_id == document_id))
     if invoice is None:
         raise HTTPException(
@@ -60,6 +64,7 @@ def get_invoice(document_id: uuid.UUID, db: Session = Depends(get_db)) -> Invoic
 @router.get("/documents/{document_id}/fields", response_model=FieldList)
 def list_fields(
     document_id: uuid.UUID,
+    user: CurrentUser,
     only_review: bool = Query(default=False),
     db: Session = Depends(get_db),
 ) -> FieldList:
@@ -68,6 +73,7 @@ def list_fields(
     El frontend usa `bbox` y `page_number` para resaltar el recorte de la
     imagen junto al campo que el usuario esta corrigiendo.
     """
+    visible_document(db, user, document_id)
     conditions = [ExtractedField.document_id == document_id]
     if only_review:
         conditions.append(ExtractedField.needs_review.is_(True))
@@ -94,6 +100,11 @@ def correct_field(
     field = db.get(ExtractedField, field_id)
     if field is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Field not found.")
+    # Corregir la factura de otra persona: 404, igual que si no existiera.
+    try:
+        visible_document(db, user, field.document_id)
+    except HTTPException:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Field not found.") from None
 
     field.corrected_value = correction.corrected_value
     field.reviewed_at = datetime.now(UTC)
@@ -123,7 +134,9 @@ def correct_field(
 
 @router.get("/review/queue", response_model=ReviewQueue)
 def review_queue(
-    limit: int = Query(default=50, ge=1, le=200), db: Session = Depends(get_db)
+    user: CurrentUser,
+    limit: int = Query(default=50, ge=1, le=200),
+    db: Session = Depends(get_db),
 ) -> ReviewQueue:
     """Documentos con campos pendientes, del que tiene mas problemas primero."""
     pending = (
@@ -146,6 +159,7 @@ def review_queue(
             pending.c.lowest_confidence,
         )
         .join(pending, pending.c.document_id == Document.id)
+        .where(scope_for(user).condition())
         .order_by(pending.c.pending_fields.desc(), pending.c.lowest_confidence.asc())
         .limit(limit)
     ).all()
@@ -165,12 +179,22 @@ def review_queue(
 
 
 @router.get("/stats/cost", response_model=CostStats)
-def cost_stats(db: Session = Depends(get_db)) -> CostStats:
+def cost_stats(user: CurrentUser, db: Session = Depends(get_db)) -> CostStats:
     """Costo, latencia y volumen de llamadas al modelo.
 
     Es lo que permite responder "cuanto cuesta procesar mil facturas" con un
     numero medido y no con una estimacion.
     """
+    scope = scope_for(user)
+    # Un admin ve el gasto total. Los demas, lo de sus documentos y su chat.
+    calls_filter = (
+        []
+        if user.role == Role.admin.value
+        else [
+            (LLMCall.user_id == user.id)
+            | LLMCall.document_id.in_(select(Document.id).where(scope.condition()))
+        ]
+    )
     row = db.execute(
         select(
             func.count().label("calls"),
@@ -180,10 +204,12 @@ def cost_stats(db: Session = Depends(get_db)) -> CostStats:
             func.coalesce(func.avg(LLMCall.latency_ms), 0),
             func.count().filter(LLMCall.was_mocked.is_(True)),
             func.count().filter(LLMCall.error.isnot(None)),
-        )
+        ).where(*calls_filter)
     ).one()
 
-    documents = db.scalar(select(func.count()).select_from(Document)) or 0
+    documents = (
+        db.scalar(select(func.count()).select_from(Document).where(scope.condition())) or 0
+    )
     total_cost = float(row[3])
 
     return CostStats(
@@ -204,6 +230,7 @@ def cost_stats(db: Session = Depends(get_db)) -> CostStats:
 
 @router.get("/invoices/summary", response_model=AggregateSummary)
 def invoice_summary(
+    user: CurrentUser,
     limit_vendors: int = Query(default=10, ge=1, le=50),
     db: Session = Depends(get_db),
 ) -> AggregateSummary:
@@ -214,6 +241,7 @@ def invoice_summary(
     "el total" sobre un subconjunto. La extraccion estructurada del paso 5
     es la que hace posible responderlo bien.
     """
+    in_scope = scope_for(user).condition()
     totals = db.execute(
         select(
             func.count(Invoice.id),
@@ -222,13 +250,18 @@ def invoice_summary(
             func.coalesce(func.sum(Invoice.total), 0),
             func.min(Invoice.issue_date),
             func.max(Invoice.issue_date),
-        )
+        ).join(Document, Document.id == Invoice.document_id).where(in_scope)
     ).one()
 
     # Cuantas facturas aportaron cada monto: un total sobre 9 de 12 facturas
     # no es el total, y el consumidor de la API tiene que poder saberlo.
     complete = (
-        db.scalar(select(func.count()).select_from(Invoice).where(Invoice.total.isnot(None)))
+        db.scalar(
+            select(func.count())
+            .select_from(Invoice)
+            .join(Document, Document.id == Invoice.document_id)
+            .where(Invoice.total.isnot(None), in_scope)
+        )
         or 0
     )
 
@@ -238,7 +271,8 @@ def invoice_summary(
             func.count(Invoice.id),
             func.coalesce(func.sum(Invoice.total), 0),
         )
-        .where(Invoice.vendor_name.isnot(None))
+        .join(Document, Document.id == Invoice.document_id)
+        .where(Invoice.vendor_name.isnot(None), in_scope)
         .group_by(Invoice.vendor_name)
         .order_by(func.sum(Invoice.total).desc().nulls_last())
         .limit(limit_vendors)
@@ -261,6 +295,7 @@ def invoice_summary(
 
 @router.get("/invoices/vendors", response_model=VendorGroupList)
 def vendors_deduplicated(
+    user: CurrentUser,
     threshold: float = Query(default=0.55, ge=0.1, le=1.0),
     db: Session = Depends(get_db),
 ) -> VendorGroupList:
@@ -280,14 +315,16 @@ def vendors_deduplicated(
     catalogos de proveedores reales alcanza; a escala convendria un algoritmo
     de componentes conexas.
     """
-    statement = sql_text("""
+    scope_sql, scope_params = scope_for(user).sql("d")
+    statement = sql_text(f"""
         WITH names AS (
-            SELECT vendor_name,
+            SELECT i.vendor_name,
                    COUNT(*) AS invoice_count,
-                   COALESCE(SUM(total), 0) AS total_sum
-            FROM invoices
-            WHERE vendor_name IS NOT NULL
-            GROUP BY vendor_name
+                   COALESCE(SUM(i.total), 0) AS total_sum
+            FROM invoices i
+            JOIN documents d ON d.id = i.document_id
+            WHERE i.vendor_name IS NOT NULL AND {scope_sql}
+            GROUP BY i.vendor_name
         ),
         canonical AS (
             SELECT a.vendor_name,
@@ -312,7 +349,7 @@ def vendors_deduplicated(
         ORDER BY SUM(total_sum) DESC
     """)
 
-    rows = db.execute(statement, {"threshold": threshold}).all()
+    rows = db.execute(statement, {"threshold": threshold, **scope_params}).all()
     return VendorGroupList(
         threshold=threshold,
         items=[

@@ -7,7 +7,9 @@ import uuid
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
+from app.core.auth import CurrentUser
 from app.core.db import get_db
+from app.core.scope import scope_for
 from app.schemas import SearchResponse, SearchResult
 from app.services.search import hybrid_search
 
@@ -16,6 +18,7 @@ router = APIRouter(tags=["search"])
 
 @router.get("/search", response_model=SearchResponse)
 def search(
+    user: CurrentUser,
     q: str = Query(..., min_length=2, description="Consulta en lenguaje natural"),
     limit: int = Query(default=10, ge=1, le=50),
     document_id: uuid.UUID | None = Query(default=None),
@@ -27,7 +30,7 @@ def search(
     dos ramas encontro cada resultado, que es justo lo que hace falta para
     entender por que la busqueda hibrida gana sobre cualquiera de las dos.
     """
-    hits = hybrid_search(db, q, limit=limit, document_id=document_id)
+    hits = hybrid_search(db, q, limit=limit, document_id=document_id, scope=scope_for(user))
     return SearchResponse(
         query=q,
         items=[

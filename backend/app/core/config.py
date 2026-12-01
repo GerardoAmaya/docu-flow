@@ -19,7 +19,11 @@ class Settings(BaseSettings):
 
     storage_dir: str = "/data/uploads"
     page_image_dir: str = "/data/pages"
+    # Tope por archivo para admins. Los revisores tienen el suyo, mas bajo.
     max_upload_mb: int = 25
+    # Una imagen se descomprime entera en RAM (48 MP son ~140 MB) y la VM
+    # tiene 1 GB. Mas de esto se rechaza al subir, antes de abrirla en serio.
+    max_image_megapixels: int = 60
 
     # --- Autenticacion ---
     # Google dice quien es; la tabla users decide si entra. Sin estas dos
@@ -47,6 +51,17 @@ class Settings(BaseSettings):
     demo_chat_global_per_day: int = 40
     # Tope de seguridad para cuentas reales: evita que un bucle vacie el saldo.
     user_chat_per_day: int = 200
+
+    # --- Cupos de un revisor (alguien probando con sus facturas) ---
+    # Por defecto de cada revisor; el admin los cambia por persona en el panel.
+    # Los admins no tienen tope de documentos ni de paginas.
+    reviewer_max_documents: int = 30
+    reviewer_chat_per_day: int = 30
+    # Un PDF de 100 paginas cuesta 100 veces mas y ocupa el worker de la VM
+    # chica por un buen rato. Una factura cabe de sobra en 10.
+    reviewer_max_pages: int = 10
+    # Una factura, aun foto de celular, pesa 1-6 MB. 10 deja margen.
+    reviewer_max_upload_mb: int = 10
     # Los topes diarios se reinician a medianoche de aqui, no de UTC.
     timezone: str = "America/El_Salvador"
 
@@ -91,6 +106,10 @@ class Settings(BaseSettings):
     # --- OCR ---
     ocr_languages: str = "spa+eng"
     ocr_dpi: int = 300
+    # Lado mayor de la pagina que se le pasa al OCR. 3508 px es un A4 a 300
+    # dpi: mas resolucion no mejora la lectura y multiplica la memoria. Las
+    # fotos de 48 MP y los PDFs con paginas gigantes se reducen a esto.
+    ocr_max_side_px: int = 3508
     # Debajo de esta confianza media, la página se marca para revisión humana.
     ocr_min_confidence: float = 70.0
 

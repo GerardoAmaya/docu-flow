@@ -46,14 +46,29 @@ class Document(Base):
     """Un archivo subido. El hash evita reprocesar el mismo documento dos veces."""
 
     __tablename__ = "documents"
+    __table_args__ = (
+        # La deduplicacion es por dueno: si dos personas suben la misma
+        # factura, cada una tiene la suya. Global, la segunda recibiria el
+        # documento de la primera, que no puede ver.
+        UniqueConstraint("owner_id", "content_hash", name="uq_documents_owner_hash"),
+    )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
     filename: Mapped[str] = mapped_column(String(512), nullable=False)
     mime_type: Mapped[str] = mapped_column(String(128), nullable=False)
     size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
     # sha256 del contenido: deduplicación barata y determinista.
-    content_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     storage_path: Mapped[str] = mapped_column(String(1024), nullable=False)
+
+    # Quien lo subio. Decide quien lo ve (ver app/core/scope.py).
+    owner_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"), index=True
+    )
+    # Visible para el demo publico. Solo lo que sube un admin.
+    showcase: Mapped[bool] = mapped_column(
+        nullable=False, default=False, server_default="false", index=True
+    )
 
     status: Mapped[DocumentStatus] = mapped_column(
         Enum(DocumentStatus, name="document_status"),
@@ -258,6 +273,9 @@ class User(Base):
     is_active: Mapped[bool] = mapped_column(
         nullable=False, default=True, server_default="true"
     )
+    # Cupos propios. NULL = el valor por defecto de su rol (config.py).
+    max_documents: Mapped[int | None] = mapped_column(Integer)
+    chat_per_day: Mapped[int | None] = mapped_column(Integer)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from sqlalchemy import text as sql_text
 from sqlalchemy.orm import Session
 
+from app.core.scope import Scope
 from app.services.embeddings import embed_query
 
 logger = logging.getLogger(__name__)
@@ -38,6 +39,7 @@ def hybrid_search(
     limit: int = 10,
     candidates: int = 40,
     document_id: uuid.UUID | None = None,
+    scope: Scope,
 ) -> list[SearchHit]:
     """Busca en los dos indices y fusiona los rankings.
 
@@ -50,7 +52,14 @@ def hybrid_search(
     calibrar pesos que cambian con cada corpus.
     """
     vector = embed_query(query)
-    filter_clause = "AND c.document_id = :document_id" if document_id else ""
+    # Sin alcance no se busca: el filtro va en las dos ramas, antes del LIMIT,
+    # para que los candidatos ajenos no le quiten lugar a los propios.
+    scope_sql, scope_params = scope.sql("sd")
+    filter_clause = (
+        f"AND c.document_id IN (SELECT sd.id FROM documents sd WHERE {scope_sql})"
+    )
+    if document_id:
+        filter_clause += " AND c.document_id = :document_id"
 
     statement = sql_text(f"""
         WITH vector_hits AS (
@@ -94,6 +103,7 @@ def hybrid_search(
         "candidates": candidates,
         "limit": limit,
         "k": RRF_K,
+        **scope_params,
     }
     if document_id:
         params["document_id"] = str(document_id)

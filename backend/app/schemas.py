@@ -24,6 +24,9 @@ class DocumentSummary(BaseModel):
     uploaded_at: datetime
     processed_at: datetime | None = None
     error_message: str | None = None
+    # Solo para admins, y solo si el documento es de otra persona: el demo
+    # es publico y no tiene por que ver correos.
+    owner_email: str | None = None
 
 
 class UploadResponse(BaseModel):

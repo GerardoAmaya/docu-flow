@@ -2,16 +2,16 @@
 
 import { MotionConfig } from "motion/react";
 import { ThemeProvider } from "next-themes";
-import { useState, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
+import { type ReactNode } from "react";
 
-import { AdminPanel } from "@/components/admin/AdminPanel";
 import { AppHeader } from "@/components/AppHeader";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { RequireSession, SessionProvider } from "@/lib/session";
 
 export function Providers({ children }: { children: ReactNode }) {
-  const [adminOpen, setAdminOpen] = useState(false);
+  const router = useRouter();
   return (
     <ThemeProvider attribute="class" defaultTheme="light" enableSystem disableTransitionOnChange>
       {/* Una sola vez para toda la app: con "reducir movimiento" pedido en el
@@ -19,9 +19,8 @@ export function Providers({ children }: { children: ReactNode }) {
       <MotionConfig reducedMotion="user">
         <TooltipProvider delayDuration={200}>
           <SessionProvider>
-            <AppHeader onOpenAdmin={() => setAdminOpen(true)} />
+            <AppHeader onOpenAdmin={() => router.push("/admin")} />
             <RequireSession>{children}</RequireSession>
-            <AdminPanel open={adminOpen} onOpenChange={setAdminOpen} />
             <Toaster position="top-center" richColors closeButton />
           </SessionProvider>
         </TooltipProvider>

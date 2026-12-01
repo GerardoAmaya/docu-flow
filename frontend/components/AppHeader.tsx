@@ -6,13 +6,14 @@
  * Vidrio sobre el contenido al hacer scroll, una pildora que se desliza bajo
  * la seccion activa y el menu del avatar. En la entrada no se muestra.
  */
-import { LogOut, Sparkles, Users } from "lucide-react";
+import { LogOut, ShieldCheck, Sparkles, UserRound } from "lucide-react";
 import { motion } from "motion/react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 
-import { Wordmark } from "@/components/brand/Logo";
+import { LogoMark, Wordmark } from "@/components/brand/Logo";
+import { ProfileSheet } from "@/components/ProfileSheet";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { UserAvatar } from "@/components/UserAvatar";
 import {
@@ -28,6 +29,7 @@ import { cn } from "@/lib/utils";
 
 const NAV = [
   { href: "/", label: "Facturas", ai: false },
+  { href: "/panel", label: "Panel", ai: false },
   // La seccion de IA se distingue a primera vista: destellos y el degradado
   // de la marca en "IA", para que no parezca un formulario mas.
   { href: "/chat", label: "Asistente", ai: true },
@@ -37,6 +39,7 @@ export function AppHeader({ onOpenAdmin }: { onOpenAdmin: () => void }) {
   const pathname = usePathname();
   const { profile, can, isDemo, logout } = useSession();
   const [scrolled, setScrolled] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 8);
@@ -47,7 +50,12 @@ export function AppHeader({ onOpenAdmin }: { onOpenAdmin: () => void }) {
 
   if (pathname === "/entrar" || !profile) return null;
 
-  const active = NAV.find((item) =>
+  // Administracion va en la barra para que se encuentre; en telefono, solo
+  // en el menu del avatar, donde no compite por espacio.
+  const nav = can("manage_users")
+    ? [...NAV, { href: "/admin", label: "Admin", ai: false, desktopOnly: true }]
+    : NAV;
+  const active = nav.find((item) =>
     item.href === "/" ? pathname === "/" || pathname.startsWith("/documents") : pathname.startsWith(item.href),
   )?.href;
 
@@ -58,20 +66,23 @@ export function AppHeader({ onOpenAdmin }: { onOpenAdmin: () => void }) {
         scrolled && "border-border bg-background/70 backdrop-blur-xl",
       )}
     >
-      <div className="mx-auto flex h-14 max-w-6xl items-center gap-6 px-4 sm:px-6">
+      <div className="mx-auto flex h-14 max-w-6xl items-center gap-3 px-4 sm:gap-6 sm:px-6">
         <Link href="/" aria-label="DocuFlow, inicio" className="shrink-0">
-          <Wordmark />
+          {/* En telefono solo el sello: con tres secciones no cabe el nombre. */}
+          <LogoMark className="size-7 sm:hidden" />
+          <Wordmark className="hidden sm:inline-flex" />
         </Link>
 
-        <nav className="flex items-center gap-1 text-sm">
-          {NAV.map((item) => {
+        <nav className="-mx-1 flex min-w-0 items-center gap-0.5 overflow-x-auto px-1 text-sm [scrollbar-width:none] sm:gap-1">
+          {nav.map((item) => {
             const isActive = active === item.href;
             return (
               <Link
                 key={item.href}
                 href={item.href}
                 className={cn(
-                  "group relative rounded-full px-3 py-1.5 transition-colors",
+                  "group relative shrink-0 rounded-full px-2.5 py-1.5 whitespace-nowrap transition-colors sm:px-3",
+                  "desktopOnly" in item && "hidden md:block",
                   isActive ? "text-foreground" : "text-muted-foreground hover:text-foreground",
                 )}
               >
@@ -86,7 +97,7 @@ export function AppHeader({ onOpenAdmin }: { onOpenAdmin: () => void }) {
                   <span className="inline-flex items-center gap-1.5">
                     <Sparkles
                       className={cn(
-                        "size-3.5 transition-colors",
+                        "hidden size-3.5 transition-colors sm:block",
                         isActive ? "text-[var(--indigo)]" : "text-primary/70 group-hover:text-primary",
                       )}
                       aria-hidden
@@ -102,7 +113,7 @@ export function AppHeader({ onOpenAdmin }: { onOpenAdmin: () => void }) {
           })}
         </nav>
 
-        <div className="ml-auto flex items-center gap-1.5">
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
           {isDemo && (
             <span className="hidden items-center gap-1.5 rounded-full bg-resaltador/30 px-2.5 py-1 text-xs font-medium text-atencion-tinta sm:inline-flex">
               <span className="size-1.5 rounded-full bg-atencion-tinta" />
@@ -111,7 +122,10 @@ export function AppHeader({ onOpenAdmin }: { onOpenAdmin: () => void }) {
           )}
           <ThemeToggle />
 
-          <DropdownMenu>
+          {/* modal={false}: con el menu modal, abrir Mi perfil desde una de sus
+              opciones dejaba la pagina sin recibir clics al cerrarlo (lo mismo
+              que se vio en Smart Report). */}
+          <DropdownMenu modal={false}>
             <DropdownMenuTrigger
               aria-label="Menú de la cuenta"
               className="rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -133,14 +147,16 @@ export function AppHeader({ onOpenAdmin }: { onOpenAdmin: () => void }) {
                 )}
                 <p className="mt-1 text-xs text-muted-foreground">{ROLE_LABEL[profile.role]}</p>
               </DropdownMenuLabel>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => setProfileOpen(true)}>
+                <UserRound className="size-4" />
+                Mi perfil
+              </DropdownMenuItem>
               {can("manage_users") && (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onSelect={onOpenAdmin}>
-                    <Users className="size-4" />
-                    Usuarios y consumo
-                  </DropdownMenuItem>
-                </>
+                <DropdownMenuItem onSelect={onOpenAdmin}>
+                  <ShieldCheck className="size-4" />
+                  Administración
+                </DropdownMenuItem>
               )}
               <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={() => logout()}>
@@ -149,6 +165,7 @@ export function AppHeader({ onOpenAdmin }: { onOpenAdmin: () => void }) {
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
+          <ProfileSheet open={profileOpen} onOpenChange={setProfileOpen} />
         </div>
       </div>
     </header>

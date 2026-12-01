@@ -22,6 +22,7 @@ import { useSearchParams } from "next/navigation";
 import { Suspense, use, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
+import { DeleteDocument } from "@/components/docs/DeleteDocument";
 import { PageViewer } from "@/components/docs/PageViewer";
 import { ConfidenceBar, FileGlyph, StatusPill } from "@/components/docs/Status";
 import { Button } from "@/components/ui/button";
@@ -202,6 +203,9 @@ function Review({ id }: { id: string }) {
           </p>
         </div>
         {document && <StatusPill status={pending > 0 ? "needs_review" : document.status} />}
+        {document && can("delete_documents") && (
+          <DeleteDocument id={document.id} filename={document.filename} />
+        )}
       </header>
 
       {/* Progreso de verificacion: cuanto de la factura ya es dato confiable. */}

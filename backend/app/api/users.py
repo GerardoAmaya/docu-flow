@@ -13,17 +13,18 @@ import uuid
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core import rate_limit
+from app.core import quotas, rate_limit
 from app.core.auth import require
 from app.core.config import settings
 from app.core.db import get_db
 from app.core.permissions import ASSIGNABLE_ROLES, Permission, Role
-from app.models import LLMCall, User
+from app.models import Document, DocumentStatus, ExtractedField, LLMCall, User
+from app.services import cleanup
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -42,6 +43,18 @@ class UserCreate(BaseModel):
 class UserUpdate(BaseModel):
     role: str | None = None
     is_active: bool | None = None
+    # null vuelve al valor por defecto del rol; omitirlo no lo toca.
+    max_documents: int | None = Field(default=None, ge=0, le=10_000)
+    chat_per_day: int | None = Field(default=None, ge=0, le=10_000)
+
+
+def _documents_by_owner(db: Session) -> dict[uuid.UUID, int]:
+    rows = db.execute(
+        select(Document.owner_id, func.count())
+        .where(Document.owner_id.isnot(None))
+        .group_by(Document.owner_id)
+    ).all()
+    return {row[0]: row[1] for row in rows}
 
 
 def _usage_by_user(db: Session) -> dict[uuid.UUID, tuple[int, float]]:
@@ -53,7 +66,11 @@ def _usage_by_user(db: Session) -> dict[uuid.UUID, tuple[int, float]]:
     return {row[0]: (row[1], float(row[2])) for row in rows}
 
 
-def _row(user: User, usage: dict[uuid.UUID, tuple[int, float]]) -> dict:
+def _row(
+    user: User,
+    usage: dict[uuid.UUID, tuple[int, float]],
+    documents: dict[uuid.UUID, int] | None = None,
+) -> dict:
     calls, cost = usage.get(user.id, (0, 0.0))
     return {
         "id": str(user.id),
@@ -66,6 +83,14 @@ def _row(user: User, usage: dict[uuid.UUID, tuple[int, float]]) -> dict:
         "created_at": user.created_at.isoformat() if user.created_at else None,
         "chat_calls": calls,
         "cost_usd": round(cost, 6),
+        "documents": (documents or {}).get(user.id, 0),
+        # Lo que rige hoy (propio o por defecto) y si es propio, para que el
+        # panel muestre "30 (por defecto)" distinto de un 30 elegido a mano.
+        "max_documents": quotas.document_limit(user),
+        "max_documents_custom": user.max_documents is not None,
+        "chat_per_day": quotas.chat_limit(user),
+        "chat_per_day_custom": user.chat_per_day is not None,
+        "max_pages": quotas.page_limit(user),
     }
 
 
@@ -89,7 +114,8 @@ def list_users(_: Admin, db: Session = Depends(get_db)) -> dict:
         select(User).where(User.role != Role.demo.value).order_by(User.created_at)
     ).all()
     usage = _usage_by_user(db)
-    return {"items": [_row(u, usage) for u in users]}
+    documents = _documents_by_owner(db)
+    return {"items": [_row(u, usage, documents) for u in users]}
 
 
 @router.post("/users", status_code=status.HTTP_201_CREATED)
@@ -156,8 +182,12 @@ def update_user(
         # Basta para cerrar sus sesiones: current_user mira la tabla en cada
         # peticion y la siguiente ya responde 403.
         target.is_active = body.is_active
+    if "max_documents" in body.model_fields_set:
+        target.max_documents = body.max_documents
+    if "chat_per_day" in body.model_fields_set:
+        target.chat_per_day = body.chat_per_day
     db.commit()
-    return _row(target, _usage_by_user(db))
+    return _row(target, _usage_by_user(db), _documents_by_owner(db))
 
 
 @router.get("/overview")
@@ -193,4 +223,207 @@ def overview(_: Admin, db: Session = Depends(get_db)) -> dict:
             "cost_usd_total": round(demo_usage[1], 6),
         },
         "month_cost_usd": round(float(month_cost or 0), 6),
+        "storage": {
+            **cleanup.disk_usage(),
+            "documents": db.scalar(select(func.count()).select_from(Document)) or 0,
+        },
+        "defaults": {
+            "reviewer_max_documents": settings.reviewer_max_documents,
+            "reviewer_chat_per_day": settings.reviewer_chat_per_day,
+            "reviewer_max_pages": settings.reviewer_max_pages,
+        },
     }
+
+
+# --- Actividad ---
+
+FIELD_LABELS = {
+    "vendor_name": "Proveedor",
+    "vendor_tax_id": "NIT del proveedor",
+    "buyer_name": "Cliente",
+    "buyer_tax_id": "NIT del cliente",
+    "invoice_number": "Número de factura",
+    "issue_date": "Fecha de emisión",
+    "due_date": "Vencimiento",
+    "currency": "Moneda",
+    "subtotal": "Subtotal",
+    "tax_amount": "IVA",
+    "total": "Total",
+}
+
+
+def _event(kind: str, key: str, when: datetime, **data) -> dict:
+    return {
+        # Estable entre lecturas: el panel lo usa para animar solo lo nuevo.
+        "id": f"{kind}:{key}",
+        "kind": kind,
+        "at": when.isoformat(),
+        **data,
+    }
+
+
+@router.get("/activity")
+def activity(
+    _: Admin,
+    limit: int = Query(default=40, ge=5, le=100),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Lo que paso, de todos, lo mas reciente primero.
+
+    Se arma con los datos que ya hay y no con una tabla de eventos: un segundo
+    registro de los mismos hechos es el que se queda viejo en cuanto un sitio
+    cambia algo sin escribir su evento. Asi la bitacora no puede decir nada
+    que los datos no digan.
+
+    Una consulta por tipo, cada una con su tope, y la mezcla se ordena aqui.
+    Solo admin: dice quien hizo que.
+    """
+    people = {u.id: u for u in db.scalars(select(User))}
+    by_email = {u.email: u for u in people.values()}
+
+    def who(user: User | None, fallback: str | None = None) -> dict:
+        if user is None:
+            return {"name": fallback, "email": fallback, "role": None, "picture_url": None}
+        return {
+            "name": user.display_name or user.email.split("@")[0],
+            "email": user.email,
+            "role": user.role,
+            "picture_url": user.picture_url,
+        }
+
+    events: list[dict] = []
+
+    for user in people.values():
+        if user.last_login_at:
+            events.append(
+                _event(
+                    "login",
+                    f"{user.id}:{user.last_login_at.timestamp()}",
+                    user.last_login_at,
+                    actor=who(user),
+                )
+            )
+        if user.role != Role.demo.value and user.created_at:
+            events.append(_event("authorized", str(user.id), user.created_at, actor=who(user)))
+
+    uploads = db.execute(
+        select(Document.id, Document.filename, Document.uploaded_at, Document.owner_id)
+        .order_by(Document.uploaded_at.desc())
+        .limit(limit)
+    ).all()
+    for row in uploads:
+        events.append(
+            _event(
+                "upload",
+                str(row.id),
+                row.uploaded_at,
+                actor=who(people.get(row.owner_id)),
+                document_id=str(row.id),
+                filename=row.filename,
+            )
+        )
+
+    finished = db.execute(
+        select(
+            Document.id,
+            Document.filename,
+            Document.processed_at,
+            Document.status,
+            Document.owner_id,
+            Document.error_message,
+        )
+        .where(Document.processed_at.isnot(None))
+        .order_by(Document.processed_at.desc())
+        .limit(limit)
+    ).all()
+    for row in finished:
+        failed = row.status == DocumentStatus.failed
+        events.append(
+            _event(
+                "failed" if failed else "processed",
+                str(row.id),
+                row.processed_at,
+                actor=who(people.get(row.owner_id)),
+                document_id=str(row.id),
+                filename=row.filename,
+                status=row.status.value,
+                detail=(row.error_message or "")[:160] if failed else None,
+            )
+        )
+
+    corrections = db.execute(
+        select(
+            ExtractedField.id,
+            ExtractedField.field_name,
+            ExtractedField.reviewed_at,
+            ExtractedField.reviewed_by,
+            ExtractedField.value_text,
+            ExtractedField.corrected_value,
+            Document.id.label("document_id"),
+            Document.filename,
+        )
+        .join(Document, Document.id == ExtractedField.document_id)
+        .where(ExtractedField.reviewed_at.isnot(None))
+        .order_by(ExtractedField.reviewed_at.desc())
+        .limit(limit)
+    ).all()
+    for row in corrections:
+        changed = (row.corrected_value or "") != (row.value_text or "")
+        events.append(
+            _event(
+                "corrected" if changed else "confirmed",
+                str(row.id),
+                row.reviewed_at,
+                actor=who(by_email.get(row.reviewed_by), row.reviewed_by),
+                document_id=str(row.document_id),
+                filename=row.filename,
+                field=FIELD_LABELS.get(row.field_name, row.field_name),
+                before=row.value_text if changed else None,
+                after=row.corrected_value,
+            )
+        )
+
+    questions = db.execute(
+        select(
+            LLMCall.id, LLMCall.created_at, LLMCall.user_id, LLMCall.cost_usd, LLMCall.error
+        )
+        .where(LLMCall.purpose == "rag_answer", LLMCall.user_id.isnot(None))
+        .order_by(LLMCall.created_at.desc())
+        .limit(limit)
+    ).all()
+    for row in questions:
+        events.append(
+            _event(
+                "question",
+                str(row.id),
+                row.created_at,
+                actor=who(people.get(row.user_id)),
+                cost_usd=round(float(row.cost_usd or 0), 6),
+                failed=row.error is not None,
+            )
+        )
+
+    events.sort(key=lambda e: e["at"], reverse=True)
+    return {"items": events[:limit]}
+
+
+@router.post("/users/{user_id}/purge")
+def purge_documents(user_id: uuid.UUID, _: Admin, db: Session = Depends(get_db)) -> dict:
+    """Vacia el espacio de una persona: borra todas sus facturas.
+
+    La cuenta sigue con acceso; solo se van sus documentos. Los que se estan
+    leyendo en este momento se saltan y se informan, en vez de fallar todo.
+    """
+    target = db.get(User, user_id)
+    if target is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Ese usuario no existe.")
+    documents = db.scalars(select(Document).where(Document.owner_id == target.id)).all()
+    freed = cleanup.Freed()
+    skipped = 0
+    for document in documents:
+        if cleanup.busy(document):
+            skipped += 1
+            continue
+        freed.bytes += cleanup.delete_document(db, document)
+        freed.documents += 1
+    return {"deleted": freed.documents, "freed_bytes": freed.bytes, "skipped": skipped}

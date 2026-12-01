@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.core import progress
 from app.core.config import settings
+from app.core.scope import Scope
 from app.models import Page
 from app.services.extraction import find_in_ocr, normalize
 from app.services.llm import LLMClient
@@ -125,9 +126,10 @@ def answer_question(
     top_k: int = 8,
     document_id: uuid.UUID | None = None,
     user_id: uuid.UUID | None = None,
+    scope: Scope,
 ) -> RAGAnswer:
     progress.report("searching")
-    hits = hybrid_search(db, question, limit=top_k, document_id=document_id)
+    hits = hybrid_search(db, question, limit=top_k, document_id=document_id, scope=scope)
 
     if not hits:
         return RAGAnswer(

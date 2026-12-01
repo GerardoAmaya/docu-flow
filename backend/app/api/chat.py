@@ -13,11 +13,12 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.api.auth import chat_quota
-from app.core import progress, rate_limit
+from app.core import progress, quotas, rate_limit
 from app.core.auth import SESSION_VISITOR, require
 from app.core.config import settings
 from app.core.db import SessionLocal, get_db
 from app.core.permissions import Permission, Role
+from app.core.scope import scope_for
 from app.models import User
 from app.schemas import ChatRequest, ChatResponse, CitationOut
 from app.services.rag import RAGAnswer, answer_question
@@ -71,7 +72,7 @@ def enforce_chat_quota(request: Request, db: Session, user: User) -> None:
                 db,
                 scope="chat_user",
                 key=str(user.id),
-                limit=settings.user_chat_per_day,
+                limit=quotas.chat_limit(user),
                 window_seconds=rate_limit.DAY,
                 zone=zone,
             )
@@ -126,6 +127,7 @@ def chat(
         top_k=body.top_k,
         document_id=body.document_id,
         user_id=user.id,
+        scope=scope_for(user),
     )
     return _to_response(result, chat_quota(request, db, user)["remaining"])
 
@@ -150,6 +152,7 @@ def chat_stream(
     enforce_chat_quota(request, db, user)
     remaining = chat_quota(request, db, user)["remaining"]
     user_id = user.id
+    scope = scope_for(user)
     events: queue.Queue[dict | None] = queue.Queue()
 
     def work() -> None:
@@ -166,6 +169,7 @@ def chat_stream(
                     top_k=body.top_k,
                     document_id=body.document_id,
                     user_id=user_id,
+                    scope=scope,
                 )
                 data = _to_response(result, remaining).model_dump(mode="json")
                 events.put({"type": "result", "data": data})

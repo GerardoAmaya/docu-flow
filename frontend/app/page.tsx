@@ -65,14 +65,15 @@ const FILTERS: { value: Filter; label: string; match: (d: DocumentSummary) => bo
 ];
 
 export default function HomePage() {
-  const { can, profile, isDemo } = useSession();
+  const { can, profile, isDemo, refresh: refreshSession } = useSession();
   const still = useReducedMotion();
   const [documents, setDocuments] = useState<DocumentSummary[]>([]);
   const [queue, setQueue] = useState<ReviewQueueItem[]>([]);
   const [summary, setSummary] = useState<AggregateSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [uploading, setUploading] = useState(false);
+  // Subida en curso: cual va y de cuantas. null = nada subiendo.
+  const [uploading, setUploading] = useState<{ done: number; total: number } | null>(null);
   const [dragging, setDragging] = useState(false);
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
@@ -110,34 +111,104 @@ export default function HomePage() {
     return () => clearInterval(timer);
   }, [working, refresh]);
 
-  async function upload(file: File) {
-    setUploading(true);
-    try {
-      const body = new FormData();
-      body.append("file", file);
-      const response = await fetch(`${API_URL}/documents`, {
-        method: "POST",
-        body,
-        credentials: "same-origin",
-      });
-      handleUnauthorized(response);
-      if (!response.ok) {
-        const detail = await response.json().catch(() => null);
-        throw new ApiError(response.status, detail?.detail ?? `Error ${response.status}`);
+  /** Sube una por una: el worker de la VM procesa de a una y asi el cupo
+   * se respeta en orden. Se detiene al primer rechazo por cupo. */
+  async function upload(picked: File[]) {
+    if (picked.length === 0) return;
+    const quota = profile?.upload_quota;
+    // El peso se revisa aqui: subir 20 MB para que la API los rechace gasta
+    // datos y tiempo de quien sube.
+    const maxBytes = (quota?.max_upload_mb ?? 25) * 1024 * 1024;
+    const heavy = picked.filter((f) => f.size > maxBytes);
+    if (heavy.length > 0) {
+      toast.error(
+        heavy.length === 1 ? "Un archivo pesa demasiado" : `${heavy.length} archivos pesan demasiado`,
+        {
+          description: `El máximo es ${quota?.max_upload_mb ?? 25} MB por archivo: ${heavy
+            .slice(0, 3)
+            .map((f) => f.name)
+            .join(", ")}`,
+        },
+      );
+      picked = picked.filter((f) => f.size <= maxBytes);
+      if (picked.length === 0) return;
+    }
+    let files = picked;
+    if (quota?.remaining != null && files.length > quota.remaining) {
+      files = picked.slice(0, quota.remaining);
+      toast.warning(
+        quota.remaining === 0
+          ? "Ya usaste todo tu cupo de facturas"
+          : `Solo caben ${quota.remaining} más en tu cupo`,
+        {
+          description:
+            quota.remaining === 0
+              ? `Tu cuenta permite ${quota.limit}. Pide más a quien administra DocuFlow.`
+              : `Se suben las primeras ${quota.remaining} de ${picked.length}.`,
+        },
+      );
+      if (files.length === 0) return;
+    }
+
+    let received = 0;
+    let duplicates = 0;
+    const failed: string[] = [];
+    setUploading({ done: 0, total: files.length });
+    for (const [i, file] of files.entries()) {
+      try {
+        const body = new FormData();
+        body.append("file", file);
+        const response = await fetch(`${API_URL}/documents`, {
+          method: "POST",
+          body,
+          credentials: "same-origin",
+        });
+        handleUnauthorized(response);
+        if (!response.ok) {
+          const detail = await response.json().catch(() => null);
+          throw new ApiError(response.status, detail?.detail ?? `Error ${response.status}`);
+        }
+        const result = await response.json();
+        if (result.duplicate) duplicates += 1;
+        else received += 1;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        failed.push(`${file.name}: ${message}`);
+        // Sin cupo, las siguientes fallarian igual.
+        if (err instanceof ApiError && err.status === 403) break;
+      } finally {
+        setUploading({ done: i + 1, total: files.length });
       }
-      const result = await response.json();
-      toast.success(result.duplicate ? "Ya estaba cargada" : "Factura recibida", {
-        description: result.duplicate
-          ? `${file.name} es idéntica a una que ya existe.`
-          : `${file.name} entra a la cola: OCR, extracción e índice.`,
-      });
-      await refresh();
-    } catch (err) {
-      toast.error("No se pudo subir", {
-        description: err instanceof Error ? err.message : String(err),
-      });
-    } finally {
-      setUploading(false);
+      // La lista se va llenando mientras sube, no al final.
+      if (files.length > 1 && i % 3 === 2) refresh();
+    }
+    setUploading(null);
+    await Promise.all([refresh(), refreshSession()]);
+
+    if (received + duplicates > 0) {
+      toast.success(
+        files.length === 1
+          ? duplicates
+            ? "Ya estaba cargada"
+            : "Factura recibida"
+          : `${received} ${received === 1 ? "factura recibida" : "facturas recibidas"}`,
+        {
+          description:
+            duplicates && files.length > 1
+              ? `${duplicates} ya existían y no se volvieron a procesar.`
+              : duplicates
+                ? `${files[0].name} es idéntica a una que ya existe.`
+                : "Entran a la cola: OCR, extracción e índice. La lista se actualiza sola.",
+        },
+      );
+    }
+    if (failed.length > 0) {
+      toast.error(
+        failed.length === 1
+          ? "Un archivo no se pudo subir"
+          : `${failed.length} archivos no se pudieron subir`,
+        { description: failed.slice(0, 3).join(" · ") },
+      );
     }
   }
 
@@ -145,8 +216,7 @@ export default function HomePage() {
     e.preventDefault();
     setDragging(false);
     if (!can("upload")) return;
-    const file = e.dataTransfer.files?.[0];
-    if (file) upload(file);
+    upload(Array.from(e.dataTransfer.files ?? []));
   }
 
   const pendingFields = queue.reduce((n, item) => n + item.pending_fields, 0);
@@ -185,11 +255,20 @@ export default function HomePage() {
             confirme antes de darlo por bueno.
           </p>
         </div>
-        <UploadButton
-          canUpload={can("upload")}
-          uploading={uploading}
-          onPick={(file) => upload(file)}
-        />
+        <div className="flex flex-col items-end gap-1.5">
+          <UploadButton
+            canUpload={can("upload")}
+            uploading={uploading}
+            onPick={(files) => upload(files)}
+          />
+          {profile?.upload_quota?.limit != null && (
+            <p className="figure text-xs text-muted-foreground">
+              {profile.upload_quota.used} de {profile.upload_quota.limit} facturas
+              {profile.upload_quota.max_pages != null &&
+                ` · ${profile.upload_quota.max_pages} págs. y ${profile.upload_quota.max_upload_mb} MB c/u`}
+            </p>
+          )}
+        </div>
       </header>
 
       <Stats summary={summary} pendingFields={pendingFields} loading={loading} />
@@ -332,7 +411,7 @@ export default function HomePage() {
           {dragging && (
             <div className="absolute inset-0 z-10 grid place-items-center bg-primary/8 backdrop-blur-sm">
               <p className="inline-flex items-center gap-2 font-medium text-primary">
-                <FileUp className="size-5" /> Suelta la factura para leerla
+                <FileUp className="size-5" /> Suelta las facturas para leerlas
               </p>
             </div>
           )}
@@ -377,6 +456,11 @@ export default function HomePage() {
                         <span className="block text-xs text-muted-foreground">
                           {doc.page_count ?? "—"} {doc.page_count === 1 ? "página" : "páginas"} ·{" "}
                           {ago(doc.uploaded_at)}
+                          {doc.owner_email && (
+                            <span className="ml-1.5 rounded-full bg-[var(--indigo)]/10 px-1.5 py-px text-[var(--indigo)]">
+                              de {doc.owner_email.split("@")[0]}
+                            </span>
+                          )}
                         </span>
                       </span>
                       <StatusPill status={doc.status} />
@@ -493,8 +577,8 @@ function UploadButton({
   onPick,
 }: {
   canUpload: boolean;
-  uploading: boolean;
-  onPick: (file: File) => void;
+  uploading: { done: number; total: number } | null;
+  onPick: (files: File[]) => void;
 }) {
   if (!canUpload) {
     // El demo ve el boton pero no puede usarlo, y se le dice por que: subir
@@ -520,16 +604,20 @@ function UploadButton({
         <input
           type="file"
           accept=".pdf,.jpg,.jpeg,.png,.tiff"
+          multiple
           className="sr-only"
-          disabled={uploading}
+          disabled={uploading !== null}
           onChange={(e) => {
-            const file = e.target.files?.[0];
-            if (file) onPick(file);
+            onPick(Array.from(e.target.files ?? []));
             e.target.value = "";
           }}
         />
         <FileUp className="size-4" aria-hidden />
-        {uploading ? "Subiendo…" : "Subir factura"}
+        {uploading
+          ? uploading.total > 1
+            ? `Subiendo ${Math.min(uploading.done + 1, uploading.total)} de ${uploading.total}…`
+            : "Subiendo…"
+          : "Subir facturas"}
       </label>
     </Button>
   );
@@ -650,7 +738,7 @@ function Empty({ canUpload }: { canUpload: boolean }) {
       <p className="font-medium">Todavía no hay facturas</p>
       <p className="max-w-sm text-sm text-muted-foreground">
         {canUpload
-          ? "Sube un PDF, un escaneo o una foto, o arrástralo aquí. El resto lo hace DocuFlow."
+          ? "Sube PDFs, escaneos o fotos (varios a la vez), o arrástralos aquí. El resto lo hace DocuFlow."
           : "Cuando una cuenta completa suba facturas, aparecerán aquí."}
       </p>
     </div>

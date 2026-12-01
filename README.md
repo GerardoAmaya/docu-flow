@@ -23,7 +23,9 @@ exacta.
 
 Entrá con **"Probar la demo"**, sin registro: ves las facturas y la revisión,
 las correcciones se simulan y el chat tiene un tope diario de preguntas. Las
-cuentas completas entran con Google, por invitación.
+cuentas completas entran con Google, por invitación. Cada invitado trabaja en
+su propio espacio: ve y consulta solo las facturas que subió, con cupos de
+documentos, páginas y preguntas que el admin ajusta por persona.
 
 La demo trae 12 facturas ya procesadas. Empezá por `hard_01.jpg` en la cola de
 revisión: es una foto degradada a propósito, y ahí se ve el flujo completo de

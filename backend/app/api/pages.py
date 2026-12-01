@@ -10,17 +10,20 @@ from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.auth import CurrentUser
 from app.core.db import get_db
-from app.models import Document, Page
+from app.core.scope import visible_document
+from app.models import Page
 from app.schemas import PageDetail, PageList, PageSummary
 
 router = APIRouter(prefix="/documents", tags=["pages"])
 
 
 @router.get("/{document_id}/pages", response_model=PageList)
-def list_pages(document_id: uuid.UUID, db: Session = Depends(get_db)) -> PageList:
-    if db.get(Document, document_id) is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Document not found.")
+def list_pages(
+    document_id: uuid.UUID, user: CurrentUser, db: Session = Depends(get_db)
+) -> PageList:
+    visible_document(db, user, document_id)
 
     rows = db.scalars(
         select(Page).where(Page.document_id == document_id).order_by(Page.page_number)
@@ -30,13 +33,14 @@ def list_pages(document_id: uuid.UUID, db: Session = Depends(get_db)) -> PageLis
 
 @router.get("/{document_id}/pages/{page_number}", response_model=PageDetail)
 def get_page(
-    document_id: uuid.UUID, page_number: int, db: Session = Depends(get_db)
+    document_id: uuid.UUID, page_number: int, user: CurrentUser, db: Session = Depends(get_db)
 ) -> PageDetail:
     """Devuelve el texto OCR y las palabras con su bounding box.
 
     El frontend usa `ocr_words` para dibujar el resaltado sobre la imagen
     cuando el usuario hace clic en un campo extraido.
     """
+    visible_document(db, user, document_id)
     page = db.scalar(
         select(Page).where(Page.document_id == document_id, Page.page_number == page_number)
     )
@@ -47,8 +51,9 @@ def get_page(
 
 @router.get("/{document_id}/pages/{page_number}/image")
 def get_page_image(
-    document_id: uuid.UUID, page_number: int, db: Session = Depends(get_db)
+    document_id: uuid.UUID, page_number: int, user: CurrentUser, db: Session = Depends(get_db)
 ) -> FileResponse:
+    visible_document(db, user, document_id)
     page = db.scalar(
         select(Page).where(Page.document_id == document_id, Page.page_number == page_number)
     )

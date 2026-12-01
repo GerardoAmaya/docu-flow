@@ -23,6 +23,8 @@ export interface DocumentSummary {
   page_count: number | null;
   uploaded_at: string;
   error_message: string | null;
+  // Solo llega a un admin, y solo en documentos de otra persona.
+  owner_email?: string | null;
 }
 
 export interface BBox {
@@ -65,7 +67,8 @@ export type Permission =
   | "correct"
   | "reprocess"
   | "chat"
-  | "manage_users";
+  | "manage_users"
+  | "delete_documents";
 
 export type Role = "admin" | "reviewer" | "demo";
 
@@ -76,6 +79,14 @@ export interface Profile {
   picture_url: string | null;
   permissions: Permission[];
   chat_quota: { used: number; limit: number; remaining: number };
+  // null si la cuenta no sube. limit/remaining null = sin tope (admin).
+  upload_quota: {
+    used: number;
+    limit: number | null;
+    remaining: number | null;
+    max_pages: number | null;
+    max_upload_mb: number;
+  } | null;
 }
 
 /** Error con el codigo HTTP, para decidir que decirle a la persona. */
@@ -150,6 +161,19 @@ export interface AdminUser {
   created_at: string | null;
   chat_calls: number;
   cost_usd: number;
+  documents: number;
+  // Lo que rige (propio o por defecto). null = sin tope.
+  max_documents: number | null;
+  max_documents_custom: boolean;
+  chat_per_day: number;
+  chat_per_day_custom: boolean;
+  max_pages: number | null;
+}
+
+export interface QuotaChanges {
+  // null vuelve al valor por defecto del rol.
+  max_documents?: number | null;
+  chat_per_day?: number | null;
 }
 
 export interface AdminOverview {
@@ -163,17 +187,60 @@ export interface AdminOverview {
     cost_usd_total: number;
   };
   month_cost_usd: number;
+  storage: {
+    total_bytes: number;
+    used_bytes: number;
+    free_bytes: number;
+    uploads_bytes: number;
+    pages_bytes: number;
+    documents: number;
+  };
+  defaults: {
+    reviewer_max_documents: number;
+    reviewer_chat_per_day: number;
+    reviewer_max_pages: number;
+  };
 }
+
+export interface ActivityActor {
+  name: string | null;
+  email: string | null;
+  role: Role | null;
+  picture_url: string | null;
+}
+
+export type ActivityEvent = {
+  id: string;
+  at: string;
+  actor: ActivityActor;
+  document_id?: string;
+  filename?: string;
+} & (
+  | { kind: "login" | "authorized" | "upload" }
+  | { kind: "processed"; status: DocumentStatus }
+  | { kind: "failed"; detail: string | null }
+  | { kind: "corrected" | "confirmed"; field: string; before: string | null; after: string | null }
+  | { kind: "question"; cost_usd: number; failed: boolean }
+);
 
 export const adminApi = {
   users: () => request<{ items: AdminUser[] }>("/admin/users"),
+  purge: (id: string) =>
+    request<{ deleted: number; freed_bytes: number; skipped: number }>(
+      `/admin/users/${id}/purge`,
+      { method: "POST" },
+    ),
+  activity: (limit = 40) => request<{ items: ActivityEvent[] }>(`/admin/activity?limit=${limit}`),
   overview: () => request<AdminOverview>("/admin/overview"),
   create: (email: string, role: AdminUser["role"]) =>
     request<AdminUser>("/admin/users", {
       method: "POST",
       body: JSON.stringify({ email, role }),
     }),
-  update: (id: string, changes: Partial<Pick<AdminUser, "role" | "is_active">>) =>
+  update: (
+    id: string,
+    changes: Partial<Pick<AdminUser, "role" | "is_active">> & QuotaChanges,
+  ) =>
     request<AdminUser>(`/admin/users/${id}`, {
       method: "PATCH",
       body: JSON.stringify(changes),
@@ -198,6 +265,10 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ corrected_value: value }),
     }),
+
+  // Solo admin. Borra el documento, sus paginas y su indice.
+  deleteDocument: (id: string) =>
+    request<{ deleted: number; freed_bytes: number }>(`/documents/${id}`, { method: "DELETE" }),
 
   reprocess: (id: string) =>
     request<DocumentSummary>(`/documents/${id}/reprocess`, { method: "POST" }),
@@ -333,4 +404,17 @@ export function money(value: number | null | undefined, currency = "USD"): strin
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
+}
+
+/** 1536000 -> "1.5 MB". */
+export function bytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let v = n / 1024;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i += 1;
+  }
+  return `${v.toLocaleString("es-SV", { maximumFractionDigits: v < 10 ? 1 : 0 })} ${units[i]}`;
 }
