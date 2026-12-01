@@ -105,8 +105,13 @@ SESSION_SECRET=<python -c "import secrets; print(secrets.token_urlsafe(48))">
 ADMIN_EMAILS=tu-correo@gmail.com
 CHUNK_SIZE_CHARS=350
 CHUNK_OVERLAP_CHARS=80
-PRICE_INPUT_PER_MTOK={"claude-haiku-4-5-20251001": 1.0}
-PRICE_OUTPUT_PER_MTOK={"claude-haiku-4-5-20251001": 5.0}
+PRICE_INPUT_PER_MTOK={"claude-haiku-4-5-20251001": 1.0, "claude-sonnet-5": 2.0, "claude-haiku-5-5": 0.10}
+PRICE_OUTPUT_PER_MTOK={"claude-haiku-4-5-20251001": 5.0, "claude-sonnet-5": 10.0, "claude-haiku-5-5": 0.50}
+VOYAGE_REQUESTS_PER_MINUTE=0   # 3 sin método de pago en Voyage
+# Opcionales (estos son los valores por defecto):
+# REVIEWER_MAX_DOCUMENTS=30  REVIEWER_CHAT_PER_DAY=30
+# REVIEWER_MAX_PAGES=10      REVIEWER_MAX_UPLOAD_MB=10
+# ANALYST_MODEL=claude-haiku-5-5
 ```
 
 Verificá los precios en claude.com/pricing antes de dejarlos fijos.
@@ -177,7 +182,7 @@ la URI de redirección `https://tu-frontend.vercel.app/api/auth/google/callback`
 (exactamente igual que `OAUTH_REDIRECT_URL`). Mientras la app esté en modo
 "Prueba", solo entran los correos agregados como usuarios de prueba; al
 publicarla, decide la lista de la tabla `users`, que se administra desde el
-panel "Usuarios y consumo".
+panel de **Administración** (`/admin`): personas, roles, cupos y bitácora.
 
 ---
 
@@ -192,17 +197,43 @@ curl -s -c /tmp/demo -X POST $API/auth/demo | python3 -m json.tool   # entra el 
 curl -s -b /tmp/demo -o /dev/null -w "%{http_code}\n" -F file=@x.pdf $API/documents  # 403
 ```
 
-Y en el navegador: entrá con la contraseña, abrí `hard_01.jpg`, hacé clic en
-distintos campos y comprobá que el recuadro se mueve sobre la imagen.
+Y en el navegador: entrá con Google (o con "Probar la demo"), abrí
+`hard_01.jpg`, hacé clic en distintos campos y comprobá que la lupa sigue al
+recuadro sobre la imagen. En **Panel**, preguntale al analista "¿cuál fue el mes
+más alto?".
+
+## Actualizar a una versión nueva
+
+La carpeta de la VM no es un clon de git: se sube lo que está commiteado. Los
+`.env` no están en git, así que el paquete no los pisa.
+
+```bash
+git archive --format=tar.gz -o bundle.tgz HEAD \
+  backend deploy/gcp/docker-compose.yml deploy/gcp/Caddyfile
+gcloud compute scp bundle.tgz docuflow:~/bundle.tgz --zone us-east1-b --project $PROJECT
+gcloud compute ssh docuflow --zone us-east1-b --project $PROJECT --command \
+  'cd ~/docuflow && tar xzf ~/bundle.tgz && cd deploy/gcp && sudo docker compose up -d --build api'
+```
+
+El contenedor corre las migraciones al arrancar. El frontend se despliega solo
+con cada push a `main` (Vercel).
 
 ## Costo
 
 Hospedaje: 0 USD si la VM cumple las condiciones de la sección 2.
 
-Tokens: unos 0.4 centavos por factura en la extracción (Haiku). El costo real
-queda registrado en `llm_calls` y se consulta en `/stats/cost`. Las respuestas
-del chat usan Sonnet; si su precio no está en `PRICE_*_PER_MTOK`, esas llamadas
-no suman al costo reportado.
+Tokens, medidos:
+
+| Qué | Modelo | Costo |
+|---|---|---|
+| Extraer una factura | Haiku 4.5 | ~0.4 centavos |
+| Una pregunta al chat | Sonnet 5 | ~0.7 centavos |
+| Una pregunta al analista | Haiku 5.5 | ~0.06 centavos |
+
+Los topes acotan el peor caso: el demo admite 40 preguntas al día entre todos
+los visitantes, y cada revisor sus propios cupos. El costo real queda en
+`llm_calls`, se ve en el panel de Administración y en `/stats/cost`. Un modelo
+sin precio en `PRICE_*_PER_MTOK` suma 0: configuralos todos.
 
 Poné un límite de gasto mensual en la consola de Anthropic. Es lo único que
 frena el gasto de verdad: las alertas de GCP solo avisan.

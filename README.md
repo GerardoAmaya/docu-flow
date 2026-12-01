@@ -16,13 +16,15 @@ confianza de cada dato medida, no supuesta.
 
 Subís un PDF o la foto de un recibo; el sistema hace OCR, extrae los campos a
 tablas de Postgres con un score de confianza por campo, marca los dudosos para
-revisión humana, y te deja preguntarle en lenguaje natural con citas a la página
-exacta.
+revisión humana, y te deja preguntarle en lenguaje natural: al chat, con citas a
+la página exacta, y al **Analista IA** del panel, con cifras exactas sacadas de
+consultas SQL ("¿cuál fue el mes más alto?").
 
 **[Demo en vivo](https://docu-flow-nine-xi.vercel.app)** · [API y documentación](https://34-26-167-167.sslip.io/docs)
 
-Entrá con **"Probar la demo"**, sin registro: ves las facturas y la revisión,
-las correcciones se simulan y el chat tiene un tope diario de preguntas. Las
+Entrá con **"Probar la demo"**, sin registro: ves las facturas, la revisión y el
+panel con sus gráficos; las correcciones se simulan y el chat y el analista tienen
+un tope diario de preguntas. Las
 cuentas completas entran con Google, por invitación. Cada invitado trabaja en
 su propio espacio: ve y consulta solo las facturas que subió, con cupos de
 documentos, páginas y preguntas que el admin ajusta por persona.
@@ -55,9 +57,11 @@ Worker asíncrono (Celery)     OCR → extracción con LLM → embeddings
         ↓
 PostgreSQL + pgvector         tablas normalizadas + búsqueda híbrida
         ↓
-API (FastAPI)                 RAG con citas, agregados SQL, trazas de costo
+API (FastAPI)                 RAG con citas, analista con consultas SQL fijas,
+                              alcance por usuario, cupos, trazas de costo
         ↓
-Frontend (Next.js)            revisión humana con resaltado sobre la imagen
+Frontend (Next.js)            revisión con lupa sobre la imagen, panel con
+                              gráficos, administración de accesos
 ```
 
 El sistema tiene dos mitades que responden preguntas distintas:
@@ -69,8 +73,10 @@ y RAG con citas verificadas.
 extraídos. Un recuperador top-k solo ve una muestra del corpus, así que el RAG
 responde con seguridad sobre un subconjunto. Medido: el RAG contestó $1,298.96
 sumando las 7 facturas que le tocó ver; el total real sobre las 12 es
-**$1,881.06**, un 31% más. El endpoint de chat detecta preguntas de agregación y
-declara el alcance de su respuesta en lugar de fingir que vio todo.
+**$1,881.06**, un 31% más. Por eso el chat declara el alcance de su respuesta, y
+las preguntas de cifras las responde el **Analista IA** del panel: el modelo elige
+entre consultas SQL fijas y redacta con lo que devuelven, así que contesta
+$1,881.06.
 
 ## Stack
 
@@ -82,8 +88,10 @@ declara el alcance de su respuesta en lugar de fingir que vio todo.
 | OCR | Tesseract (`spa+eng`) con preprocesamiento OpenCV | Umbral adaptativo para fotos con sombra |
 | Embeddings | API de Voyage (`voyage-4-lite`) | Ver "Decisiones" |
 | Extracción | Claude Haiku 4.5 | Alto volumen, tarea acotada |
-| Respuestas RAG | Claude Sonnet 5 | Bajo volumen, requiere razonar |
-| Frontend | Next.js, TypeScript, Tailwind | — |
+| Respuestas RAG | Claude Sonnet 5 | Lee cifras dentro de texto de OCR desordenado |
+| Analista del panel | Claude Haiku 5.5 con tool use | Solo elige consultas y redacta: ver "Decisiones" |
+| Acceso | Google OAuth + cookie HttpOnly firmada | Lista de acceso en la base, roles y alcance por usuario |
+| Frontend | Next.js, TypeScript, Tailwind, shadcn/ui, Recharts | — |
 
 ## Resultados
 
@@ -214,8 +222,10 @@ imagen: de ~2 GB a 747 MB de imagen, y de ~760 MB a ~200 MB de memoria residente
 La recuperación además mejoró de forma visible.
 
 La capa gratuita de Voyage limita a 3 peticiones por minuto, así que se agregó un
-caché LRU de vectores de consulta. Medido: la segunda vez que se repite una
-consulta pasa de 435 ms a 30 ms.
+caché LRU de vectores de consulta y un control de ritmo por ventana deslizante
+(`VOYAGE_REQUESTS_PER_MINUTE`). Medido: la segunda vez que se repite una consulta
+pasa de 435 ms a 30 ms. Con método de pago el límite sube y el control se apaga
+(`0`): una factura pasa de esperar ~20 s su turno a procesarse en 5–10 s.
 
 La restricción real casi nunca es la que uno anticipa. El proveedor de embeddings
 quedó detrás de una interfaz, así que el modelo local sigue disponible con
@@ -245,6 +255,43 @@ dos.
 
 *Limitación:* la asignación es voraz, no un clustering transitivo.
 
+### Un analista con consultas fijas, no SQL libre
+
+"¿Cuál fue el mes más alto?" no se puede responder con RAG (ver Arquitectura) y
+darle SQL libre a un modelo es abrirle la base. El analista usa *tool use* con
+cinco consultas escritas a mano —resumen, por mes, por proveedor, búsqueda de
+facturas y estado de revisión— con parámetros enlazados. El modelo decide cuál
+correr y con qué filtros; los números salen de Postgres. El alcance del usuario
+lo pone el servidor, no es un argumento que el modelo controle.
+
+Las consultas devuelven nombres para el usuario y no de columna: con
+`vendor_tax_id` el modelo traducía "CUIT" o "RUC", que no existen en El
+Salvador; con "NIT del proveedor" acierta.
+
+El modelo se eligió midiendo. Sobre 8 preguntas, Haiku 5.5 eligió las mismas
+consultas y dio las mismas cifras que Sonnet 5, a **0.055 centavos por pregunta
+contra 1.4** (26 veces menos) y más rápido. En el chat de facturas la comparación
+salió distinta: sobre 15 preguntas Haiku falló 3 veces en leer un número que sí
+estaba en el texto del OCR, así que el chat sigue en Sonnet. Cada modelo quedó
+donde rinde.
+
+### Espacios privados por dueño
+
+Cada documento tiene dueño. Un revisor ve y consulta solo lo suyo; el demo
+público, solo la vitrina que sube un admin; un admin, todo. La regla vive en un
+solo lugar (`app/core/scope.py`) y la usan listados, revisión, búsqueda, RAG,
+agregados, panel y analista. Un documento ajeno responde 404, no 403: no se
+confirma que exista. La deduplicación por hash pasó a ser por dueño; global, la
+segunda persona que subiera la misma factura recibiría la de otro.
+
+### La VM gratuita pone los límites
+
+Corre en una e2-micro de 1 GB. El OCR procesa una página a la vez (una lista de
+diez páginas a 300 dpi eran ~250 MB vivos), reduce cada página a A4 a 300 dpi,
+decodifica los JPEG ya reducidos y rechaza imágenes de más de 60 megapíxeles
+leyendo solo la cabecera. Cada revisor tiene cupos de facturas, páginas, peso y
+preguntas por día que el admin ajusta en el panel de administración.
+
 ### Una fila por llamada al modelo
 
 `llm_calls` guarda tokens, costo estimado y latencia de cada invocación. Permite
@@ -263,10 +310,17 @@ lugar de una estimación, que es la primera pregunta de quien firma el cheque.
 | `PATCH` | `/fields/{id}` | Corrección humana, se propaga a `invoices` |
 | `GET` | `/review/queue` | Documentos pendientes, los peores primero |
 | `GET` | `/search` | Búsqueda híbrida, expone el rango de cada rama |
-| `POST` | `/chat` | RAG con citas verificadas |
-| `GET` | `/invoices/summary` | Agregados SQL sobre todas las facturas |
+| `POST` | `/chat` · `/chat/stream` | RAG con citas verificadas; la versión stream emite cada etapa |
+| `POST` | `/analyst/ask` | Analista: tool use sobre consultas SQL fijas, por etapas (NDJSON) |
+| `GET` | `/dashboard/overview` | Todo lo que dibuja el panel, filtrado por quien mira |
+| `GET` | `/invoices/summary` | Agregados SQL sobre las facturas visibles |
 | `GET` | `/invoices/vendors` | Proveedores deduplicados |
 | `GET` | `/stats/cost` | Costo, latencia y volumen de llamadas |
+| `GET` | `/auth/google/start` · `POST /auth/demo` | Entrada con Google o demo de un clic |
+| `GET` · `POST` · `PATCH` | `/admin/users` | Accesos, roles y cupos por persona (admin) |
+| `GET` | `/admin/activity` | Bitácora armada con los datos existentes (admin) |
+| `DELETE` | `/documents/{id}` | Borra un documento y sus archivos (admin) |
+| `POST` | `/admin/users/{id}/purge` | Vacía el espacio de una persona (admin) |
 
 Documentación interactiva en `/docs`.
 
@@ -298,10 +352,12 @@ Para desplegar, ver [DEPLOY.md](DEPLOY.md).
 | **IA aplicada** | Extracción con schema validado, confianza calibrada contra tres señales, detección de alucinaciones por anclaje en el texto fuente |
 | **OCR** | Tesseract con preprocesamiento adaptativo, bounding boxes por palabra, confianza ponderada por página |
 | **RAG** | Búsqueda híbrida (pgvector + full-text) fusionada con RRF, citas verificadas carácter por carácter contra el original |
+| **Agentes** | Tool use con consultas SQL fijas y alcance impuesto por el servidor, etapas en vivo, elección de modelo por costo medido |
 | **Embeddings** | Proveedor intercambiable (API o modelo local), caché LRU de consultas, control de ritmo ante límites de cuota |
 | **Backend** | FastAPI, Celery, SQLAlchemy 2.0, migraciones Alembic reversibles y probadas en CI |
 | **Base de datos** | Modelado con procedencia y auditoría, índices HNSW y GIN, columnas generadas, deduplicación por trigramas |
-| **Frontend** | Next.js 16 con TypeScript, revisión visual con resaltado sobre la imagen original |
+| **Seguridad** | Google OAuth con lista de acceso, roles por permiso, espacios privados, cupos por usuario, topes del demo en Postgres |
+| **Frontend** | Next.js 16 con TypeScript, revisión con lupa sobre la imagen original, panel con Recharts, administración de accesos |
 | **Producción** | Docker, despliegue en GCP (Compute Engine) y Vercel, observabilidad de costo y latencia, GitHub Actions |
 
 ## Autor
