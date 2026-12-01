@@ -6,8 +6,9 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, computed_field
 
+from app.core.config import settings
 from app.models import DocumentStatus
 
 
@@ -46,6 +47,19 @@ class PageSummary(BaseModel):
     width_px: int | None = None
     height_px: int | None = None
     ocr_confidence: float | None = None
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def low_quality(self) -> bool:
+        """La pagina quedo bajo el umbral de OCR: es esperable que falten datos.
+
+        Se calcula aqui y no en el cliente para que el umbral viva en un solo
+        lugar (OCR_MIN_CONFIDENCE).
+        """
+        return (
+            self.ocr_confidence is not None
+            and self.ocr_confidence < settings.ocr_min_confidence
+        )
 
 
 class PageDetail(PageSummary):

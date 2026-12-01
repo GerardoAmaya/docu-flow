@@ -200,3 +200,24 @@ class TestHeuristicBaseline:
         con_linea_grande = self.TEXT + "\nServicio especial 1 5000.00 5000.00"
         result = heuristic_extraction([(1, con_linea_grande)])
         assert result["total"]["value"] == "5000.00"  # incorrecto, y esperado
+
+
+class TestRequiredFields:
+    """Un campo obligatorio vacio va a revision; uno opcional vacio no."""
+
+    def _field(self, name, value, confidence=0.0):
+        from app.services.extraction import GroundedField
+
+        return GroundedField(field_name=name, value=value, confidence=confidence)
+
+    def test_total_vacio_pide_revision(self):
+        assert self._field("total", None).needs_review
+
+    def test_vencimiento_vacio_no_pide_revision(self):
+        assert not self._field("due_date", None).needs_review
+
+    def test_valor_con_confianza_baja_sigue_pidiendo_revision(self):
+        assert self._field("buyer_name", "Algo", confidence=0.4).needs_review
+
+    def test_valor_confiable_no_pide_revision(self):
+        assert not self._field("total", "100.00", confidence=0.97).needs_review

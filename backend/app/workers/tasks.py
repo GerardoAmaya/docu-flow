@@ -158,7 +158,7 @@ def _extract_fields(db, document, ocr_pages) -> int:
 
     needing_review = 0
     for name, grounded in fields.items():
-        if grounded.needs_review and grounded.value is not None:
+        if grounded.needs_review:
             needing_review += 1
         db.add(
             ExtractedField(
@@ -169,7 +169,7 @@ def _extract_fields(db, document, ocr_pages) -> int:
                 page_number=grounded.page_number,
                 bbox=grounded.bbox,
                 source_snippet=grounded.source_snippet,
-                needs_review=grounded.needs_review and grounded.value is not None,
+                needs_review=grounded.needs_review,
             )
         )
 

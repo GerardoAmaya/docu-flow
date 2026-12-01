@@ -53,6 +53,8 @@ export interface PageSummary {
   width_px: number | null;
   height_px: number | null;
   ocr_confidence: number | null;
+  // La pagina quedo bajo el umbral de OCR del servidor.
+  low_quality: boolean;
 }
 
 // --- Sesion ---

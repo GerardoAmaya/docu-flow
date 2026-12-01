@@ -96,6 +96,9 @@ class Settings(BaseSettings):
 
     # Un campo extraído por debajo de este umbral entra a la cola de revisión.
     field_review_threshold: float = 0.85
+    # Campos sin los cuales una factura no se puede contabilizar. Si vienen
+    # vacios van a revision en vez de quedar como "sin dato".
+    required_fields: list[str] = ["vendor_tax_id", "invoice_number", "total"]
 
     @property
     def is_production(self) -> bool:

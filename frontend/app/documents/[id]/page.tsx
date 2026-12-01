@@ -8,6 +8,7 @@
  */
 import {
   ArrowLeft,
+  ImageOff,
   Check,
   CircleDashed,
   Quote,
@@ -107,6 +108,11 @@ function Review({ id }: { id: string }) {
   const pending = fields.filter((f) => f.needs_review).length;
   // "Sin dato" no es "verificado": un campo que el modelo no encontro y nadie
   // marco no es dato confiable, es un hueco. Se cuentan aparte.
+  // La peor pagina bajo el umbral, si hay alguna.
+  const lowQuality =
+    pages
+      .filter((p) => p.low_quality)
+      .sort((a, b) => (a.ocr_confidence ?? 0) - (b.ocr_confidence ?? 0))[0] ?? null;
   const missing = fields.filter(
     (f) => !f.needs_review && f.value_text === null && f.corrected_value === null,
   ).length;
@@ -214,6 +220,33 @@ function Review({ id }: { id: string }) {
         </span>
       </div>
 
+      {lowQuality && (
+        // La falla en una foto mala es esperable: se dice por que pasa y que
+        // hacer, en vez de dejar que parezca un error del sistema.
+        <motion.div
+          initial={still ? false : { opacity: 0, y: -6 }}
+          animate={{ opacity: 1, y: 0 }}
+          role="note"
+          className="mt-5 flex gap-3 rounded-xl border border-atencion-tinta/30 bg-atencion-lavado px-4 py-3"
+        >
+          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-resaltador/40 text-atencion-tinta">
+            <ImageOff className="size-4" aria-hidden />
+          </span>
+          <div className="text-sm">
+            <p className="font-medium text-atencion-tinta">
+              Imagen de baja calidad: el OCR leyó con{" "}
+              <span className="figure">{Math.round(lowQuality.ocr_confidence ?? 0)}%</span> de
+              confianza
+              {pages.length > 1 && ` en la página ${lowQuality.page_number}`}.
+            </p>
+            <p className="mt-0.5 text-pretty text-muted-foreground">
+              Es esperable que falten datos o vengan mal leídos. Los campos obligatorios vacíos
+              quedaron marcados: complétalos mirando la imagen.
+            </p>
+          </div>
+        </motion.div>
+      )}
+
       <div className="mt-6 grid gap-6 lg:grid-cols-[1.15fr_1fr]">
         <section aria-label="Página original">
           <div className="lg:sticky lg:top-20">
@@ -308,7 +341,9 @@ function FieldRow({
   const flagged = field.needs_review;
   // Un campo dudoso se puede confirmar tal cual: a veces el modelo dudo y
   // acerto. Confirmar es una decision humana tanto como corregir.
-  const canConfirm = flagged && !dirty;
+  // Confirmar un campo vacio no tiene sentido: hay que escribir el valor.
+  const canConfirm = flagged && !dirty && stored.trim() !== "";
+  const missingRequired = flagged && stored.trim() === "";
 
   return (
     <motion.li
@@ -337,7 +372,7 @@ function FieldRow({
           value={value}
           onChange={(e) => onChange(e.target.value)}
           onFocus={onSelect}
-          placeholder="Sin dato"
+          placeholder={missingRequired ? "Escríbelo mirando la imagen" : "Sin dato"}
           aria-label={FIELD_LABELS[field.field_name] ?? field.field_name}
           className={cn(
             "h-9 w-full rounded-lg border bg-background/80 px-2.5 text-[15px] transition-colors outline-none placeholder:text-muted-foreground focus:border-primary focus:ring-2 focus:ring-primary/20",
@@ -385,6 +420,14 @@ function Confidence({ field }: { field: ExtractedFieldData }) {
     return (
       <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-verificado/12 px-2 py-0.5 text-xs font-medium text-verificado">
         <ShieldCheck className="size-3.5" /> Verificado
+      </span>
+    );
+  }
+  if (field.value_text === null && field.needs_review) {
+    // Obligatorio y vacio: no es "sin dato", es un hueco que hay que llenar.
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-resaltador/35 px-2 py-0.5 text-xs font-medium text-atencion-tinta">
+        <TriangleAlert className="size-3.5" /> Falta · obligatorio
       </span>
     );
   }

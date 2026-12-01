@@ -103,6 +103,19 @@ class GroundedField:
 
     @property
     def needs_review(self) -> bool:
+        """Si una persona tiene que mirar este campo antes de darlo por bueno.
+
+        Dos motivos. Un valor con confianza baja, porque puede estar mal. Y un
+        campo obligatorio vacio, porque una factura sin total o sin NIT no se
+        puede contabilizar: antes quedaba como "sin dato" y pasaba callada,
+        justo en las fotos malas, que es donde mas falta hace mirar.
+
+        Un campo opcional vacio (vencimiento, cliente) no se marca: muchas
+        facturas no lo traen y llenar la cola de falsos pendientes la vuelve
+        ruido.
+        """
+        if self.value is None:
+            return self.field_name in settings.required_fields
         return self.confidence < settings.field_review_threshold
 
 
