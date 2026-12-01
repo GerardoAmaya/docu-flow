@@ -1,42 +1,72 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+/**
+ * Facturas: el libro contable de un vistazo.
+ *
+ * Arriba las cifras, despues lo que espera a una persona y al final todo lo
+ * leido. La cola de revision va antes que la lista a proposito: es lo unico
+ * de esta pantalla que pide hacer algo.
+ */
+import {
+  ArrowUpRight,
+  FileUp,
+  Lock,
+  Receipt,
+  ScanSearch,
+  TriangleAlert,
+  Wallet,
+  type LucideIcon,
+} from "lucide-react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import Link from "next/link";
-import { Lock } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState, type DragEvent } from "react";
+import { toast } from "sonner";
 
+import { CountUp } from "@/components/CountUp";
+import {
+  ConfidenceBar,
+  FileGlyph,
+  IN_PROGRESS,
+  StatusPill,
+  ago,
+} from "@/components/docs/Status";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { useSession } from "@/lib/session";
 import {
   API_URL,
-  handleUnauthorized,
   AggregateSummary,
+  ApiError,
   DocumentSummary,
   ReviewQueueItem,
   api,
   extraApi,
-  money,
+  handleUnauthorized,
 } from "@/lib/api";
+import { useSession } from "@/lib/session";
+import { cn } from "@/lib/utils";
 
-const STATUS_LABEL: Record<string, string> = {
-  pending: "En cola",
-  ocr_running: "Leyendo",
-  extracting: "Extrayendo",
-  embedding: "Indexando",
-  needs_review: "Necesita revisión",
-  completed: "Listo",
-  failed: "Falló",
-};
+type Filter = "all" | "review" | "done" | "working" | "failed";
 
-const IN_PROGRESS = new Set(["pending", "ocr_running", "extracting", "embedding"]);
+const FILTERS: { value: Filter; label: string; match: (d: DocumentSummary) => boolean }[] = [
+  { value: "all", label: "Todas", match: () => true },
+  { value: "review", label: "Por revisar", match: (d) => d.status === "needs_review" },
+  { value: "done", label: "Verificadas", match: (d) => d.status === "completed" },
+  { value: "working", label: "En proceso", match: (d) => IN_PROGRESS.has(d.status) },
+  { value: "failed", label: "Fallidas", match: (d) => d.status === "failed" },
+];
 
 export default function HomePage() {
-  const { can } = useSession();
+  const { can, profile, isDemo } = useSession();
+  const still = useReducedMotion();
   const [documents, setDocuments] = useState<DocumentSummary[]>([]);
   const [queue, setQueue] = useState<ReviewQueueItem[]>([]);
   const [summary, setSummary] = useState<AggregateSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [filter, setFilter] = useState<Filter>("all");
 
   const refresh = useCallback(async () => {
     try {
@@ -44,7 +74,7 @@ export default function HomePage() {
       setDocuments(docs.items);
       setQueue(q.items);
       setError(null);
-      // El resumen puede no existir si todavía no se extrajo ninguna factura.
+      // El resumen puede no existir si todavia no se extrajo ninguna factura.
       try {
         setSummary(await extraApi.summary());
       } catch {
@@ -61,8 +91,8 @@ export default function HomePage() {
     refresh();
   }, [refresh]);
 
-  // Mientras haya documentos en proceso refrescamos solos: el pipeline es
-  // asíncrono y sin esto el usuario tendría que recargar a mano.
+  // Mientras haya documentos en proceso se refresca solo: el pipeline es
+  // asincrono y sin esto habria que recargar a mano.
   const working = documents.some((d) => IN_PROGRESS.has(d.status));
   useEffect(() => {
     if (!working) return;
@@ -72,7 +102,6 @@ export default function HomePage() {
 
   async function upload(file: File) {
     setUploading(true);
-    setError(null);
     try {
       const body = new FormData();
       body.append("file", file);
@@ -82,190 +111,407 @@ export default function HomePage() {
         credentials: "same-origin",
       });
       handleUnauthorized(response);
-      if (!response.ok) throw new Error(await response.text());
+      if (!response.ok) {
+        const detail = await response.json().catch(() => null);
+        throw new ApiError(response.status, detail?.detail ?? `Error ${response.status}`);
+      }
+      const result = await response.json();
+      toast.success(result.duplicate ? "Ya estaba cargada" : "Factura recibida", {
+        description: result.duplicate
+          ? `${file.name} es idéntica a una que ya existe.`
+          : `${file.name} entra a la cola: OCR, extracción e índice.`,
+      });
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      toast.error("No se pudo subir", {
+        description: err instanceof Error ? err.message : String(err),
+      });
     } finally {
       setUploading(false);
     }
   }
 
+  function onDrop(e: DragEvent) {
+    e.preventDefault();
+    setDragging(false);
+    if (!can("upload")) return;
+    const file = e.dataTransfer.files?.[0];
+    if (file) upload(file);
+  }
+
   const pendingFields = queue.reduce((n, item) => n + item.pending_fields, 0);
+  const visible = useMemo(
+    () => documents.filter(FILTERS.find((f) => f.value === filter)!.match),
+    [documents, filter],
+  );
+  const firstName = profile?.display_name?.split(" ")[0];
 
   return (
-    <main className="mx-auto max-w-6xl px-6 py-10">
-      <h1 className="text-3xl font-semibold tracking-tight">Facturas</h1>
-      <p className="mt-2 max-w-xl text-ink-soft">
-        El sistema lee cada documento, extrae los campos y marca los que necesitan
-        que alguien los confirme antes de darlos por buenos.
-      </p>
+    <main className="pagina-entra relative isolate mx-auto max-w-6xl px-4 pt-8 pb-16 sm:px-6">
+      <div
+        aria-hidden
+        className="renglones pointer-events-none absolute top-0 left-1/2 -z-10 h-72 w-screen -translate-x-1/2 [mask-image:linear-gradient(to_bottom,#000,transparent)]"
+      />
 
-      {summary && <LedgerStrip summary={summary} pendingFields={pendingFields} />}
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="text-sm text-muted-foreground">
+            {isDemo ? "Modo demo · solo exploración" : firstName ? `Hola, ${firstName}` : "Hola"}
+          </p>
+          <h1 className="mt-1 text-3xl font-semibold tracking-[-0.03em] sm:text-4xl">Facturas</h1>
+          <p className="mt-2 max-w-xl text-pretty text-muted-foreground">
+            Cada documento se lee, se extrae y se marca lo dudoso para que una persona lo
+            confirme antes de darlo por bueno.
+          </p>
+        </div>
+        <UploadButton
+          canUpload={can("upload")}
+          uploading={uploading}
+          onPick={(file) => upload(file)}
+        />
+      </header>
 
-      {queue.length > 0 && (
-        <section className="mt-10">
-          <h2 className="text-lg font-semibold">Esperan tu revisión</h2>
-          <ul className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {queue.map((item) => (
-              <li key={item.document_id}>
-                <Link
-                  href={`/documents/${item.document_id}`}
-                  className="block border-l-2 border-flag bg-flag-wash px-4 py-3 transition-colors hover:bg-flag-wash/60"
+      <Stats summary={summary} pendingFields={pendingFields} loading={loading} />
+
+      <AnimatePresence initial={false}>
+        {queue.length > 0 && (
+          <motion.section
+            initial={still ? false : { opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="mt-10"
+            aria-labelledby="cola"
+          >
+            <div className="flex items-center gap-2">
+              <span className="relative flex size-2">
+                <span className="absolute inline-flex size-full animate-ping rounded-full bg-resaltador opacity-75 motion-reduce:hidden" />
+                <span className="relative inline-flex size-2 rounded-full bg-resaltador" />
+              </span>
+              <h2 id="cola" className="text-lg font-semibold tracking-tight">
+                Esperan tu revisión
+              </h2>
+              <span className="figure text-sm text-muted-foreground">{queue.length}</span>
+            </div>
+            <ul className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {queue.map((item, i) => (
+                <motion.li
+                  key={item.document_id}
+                  initial={still ? false : { opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: still ? 0 : i * 0.05, duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
                 >
-                  <span className="block truncate font-medium">{item.filename}</span>
-                  <span className="mt-1 block text-sm text-flag">
-                    {item.pending_fields}{" "}
-                    {item.pending_fields === 1 ? "campo" : "campos"} · confianza mínima{" "}
-                    <span className="figure">
-                      {Math.round(item.lowest_confidence * 100)}%
-                    </span>
+                  <Link
+                    href={`/documents/${item.document_id}`}
+                    className="group relative block overflow-hidden rounded-xl border border-atencion-tinta/25 bg-atencion-lavado p-4 transition-all hover:-translate-y-0.5 hover:shadow-[0_16px_40px_-24px_color-mix(in_oklab,var(--resaltador)_90%,transparent)] active:scale-[0.99]"
+                  >
+                    <span aria-hidden className="absolute inset-y-0 left-0 w-1 bg-resaltador" />
+                    <div className="flex items-start justify-between gap-3">
+                      <span className="min-w-0 truncate font-medium">{item.filename}</span>
+                      <ArrowUpRight className="size-4 shrink-0 text-atencion-tinta transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+                    </div>
+                    <div className="mt-3 flex items-center justify-between gap-3 text-sm">
+                      <span className="inline-flex items-center gap-1.5 text-atencion-tinta">
+                        <TriangleAlert className="size-3.5" aria-hidden />
+                        {item.pending_fields} {item.pending_fields === 1 ? "campo" : "campos"}
+                      </span>
+                      <span className="flex items-center gap-2">
+                        <ConfidenceBar value={item.lowest_confidence} flagged />
+                        <span className="figure text-xs text-atencion-tinta">
+                          {Math.round(item.lowest_confidence * 100)}%
+                        </span>
+                      </span>
+                    </div>
+                  </Link>
+                </motion.li>
+              ))}
+            </ul>
+          </motion.section>
+        )}
+      </AnimatePresence>
+
+      <section
+        className="mt-10"
+        aria-labelledby="todas"
+        onDragOver={(e) => {
+          if (!can("upload")) return;
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={onDrop}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 id="todas" className="text-lg font-semibold tracking-tight">
+            Todos los documentos
+          </h2>
+          <div role="tablist" aria-label="Filtrar documentos" className="flex flex-wrap gap-1">
+            {FILTERS.map((f) => {
+              const count = documents.filter(f.match).length;
+              if (f.value !== "all" && count === 0) return null;
+              const active = filter === f.value;
+              return (
+                <button
+                  key={f.value}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setFilter(f.value)}
+                  className={cn(
+                    "relative rounded-full px-3 py-1 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                    active ? "text-primary-foreground" : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="doc-filter"
+                      transition={still ? { duration: 0 } : { type: "spring", stiffness: 500, damping: 35 }}
+                      className="absolute inset-0 rounded-full bg-primary"
+                    />
+                  )}
+                  <span className="relative">
+                    {f.label} <span className="opacity-70">{count}</span>
                   </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      <section className="mt-10">
-        <div className="flex flex-wrap items-baseline justify-between gap-3">
-          <h2 className="text-lg font-semibold">Todos los documentos</h2>
-          {can("upload") ? (
-            <label className="cursor-pointer rounded-lg border border-rule-strong px-3 py-1.5 text-sm transition-colors hover:bg-paper-sunk active:scale-[0.98]">
-              <input
-                type="file"
-                accept=".pdf,.jpg,.jpeg,.png,.tiff"
-                className="sr-only"
-                disabled={uploading}
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) upload(file);
-                  e.target.value = "";
-                }}
-              />
-              {uploading ? "Subiendo…" : "Subir un documento"}
-            </label>
-          ) : (
-            // El demo ve el boton pero no puede usarlo, y se le dice por que:
-            // subir gasta tokens y mezclaria archivos ajenos en la demo publica.
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span
-                  tabIndex={0}
-                  className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-lg border border-dashed border-rule-strong px-3 py-1.5 text-sm text-ink-muted"
-                >
-                  <Lock className="size-3.5" aria-hidden />
-                  Subir un documento
-                </span>
-              </TooltipTrigger>
-              <TooltipContent>Disponible con una cuenta completa. En el demo solo se explora.</TooltipContent>
-            </Tooltip>
-          )}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
-        {error && (
-          <p className="mt-4 bg-flag-wash px-3 py-2 text-sm text-flag">
-            No se pudo completar la operación. {error}
-          </p>
-        )}
+        <div
+          className={cn(
+            "relative mt-4 overflow-hidden rounded-2xl border bg-card/70 backdrop-blur transition-colors",
+            dragging && "border-primary bg-primary/5",
+          )}
+        >
+          {dragging && (
+            <div className="absolute inset-0 z-10 grid place-items-center bg-primary/8 backdrop-blur-sm">
+              <p className="inline-flex items-center gap-2 font-medium text-primary">
+                <FileUp className="size-5" /> Suelta la factura para leerla
+              </p>
+            </div>
+          )}
 
-        {loading ? (
-          <p className="mt-6 text-ink-muted">Cargando…</p>
-        ) : documents.length === 0 ? (
-          <p className="mt-6 text-ink-muted">
-            Todavía no hay documentos. Subí una factura para empezar.
-          </p>
-        ) : (
-          <ul className="mt-4 divide-y divide-rule border-y border-rule">
-            {documents.map((doc) => (
-              <li key={doc.id}>
-                <Link
-                  href={`/documents/${doc.id}`}
-                  className="flex items-baseline gap-4 py-2.5 transition-colors hover:bg-paper-sunk"
-                >
-                  <span className="min-w-0 flex-1 truncate">{doc.filename}</span>
-                  <span className="figure hidden text-sm text-ink-muted sm:block">
-                    {doc.page_count ?? "—"} pág
-                  </span>
-                  <StatusTag status={doc.status} />
-                </Link>
-              </li>
-            ))}
-          </ul>
-        )}
+          {error && (
+            <p role="alert" className="border-b bg-destructive/8 px-4 py-3 text-sm text-destructive">
+              No se pudo cargar la lista. {error}
+            </p>
+          )}
+
+          {loading ? (
+            <ul className="divide-y">
+              {[0, 1, 2, 3, 4].map((i) => (
+                <li key={i} className="flex items-center gap-3 px-4 py-3">
+                  <Skeleton className="size-9 rounded-lg" />
+                  <Skeleton className="h-4 flex-1" />
+                  <Skeleton className="h-5 w-20 rounded-full" />
+                </li>
+              ))}
+            </ul>
+          ) : documents.length === 0 ? (
+            <Empty canUpload={can("upload")} />
+          ) : (
+            <motion.ul layout={!still} className="divide-y">
+              <AnimatePresence initial={false}>
+                {visible.map((doc, i) => (
+                  <motion.li
+                    key={doc.id}
+                    layout={!still}
+                    initial={still ? false : { opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={still ? undefined : { opacity: 0 }}
+                    transition={{ duration: 0.25, delay: still ? 0 : Math.min(i, 10) * 0.025 }}
+                  >
+                    <Link
+                      href={`/documents/${doc.id}`}
+                      className="group flex items-center gap-3 px-4 py-3 transition-colors hover:bg-primary/[0.04]"
+                    >
+                      <FileGlyph mime={doc.mime_type} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-medium">{doc.filename}</span>
+                        <span className="block text-xs text-muted-foreground">
+                          {doc.page_count ?? "—"} {doc.page_count === 1 ? "página" : "páginas"} ·{" "}
+                          {ago(doc.uploaded_at)}
+                        </span>
+                      </span>
+                      <StatusPill status={doc.status} />
+                      <ArrowUpRight className="hidden size-4 shrink-0 text-muted-foreground opacity-0 transition-all group-hover:translate-x-0.5 group-hover:opacity-100 sm:block" />
+                    </Link>
+                  </motion.li>
+                ))}
+              </AnimatePresence>
+            </motion.ul>
+          )}
+        </div>
       </section>
     </main>
   );
 }
 
-function LedgerStrip({
+function UploadButton({
+  canUpload,
+  uploading,
+  onPick,
+}: {
+  canUpload: boolean;
+  uploading: boolean;
+  onPick: (file: File) => void;
+}) {
+  if (!canUpload) {
+    // El demo ve el boton pero no puede usarlo, y se le dice por que: subir
+    // gasta tokens y mezclaria archivos ajenos en la demo publica.
+    return (
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span
+            tabIndex={0}
+            className="inline-flex h-10 cursor-not-allowed items-center gap-2 rounded-lg border border-dashed px-4 text-sm text-muted-foreground"
+          >
+            <Lock className="size-4" aria-hidden />
+            Subir factura
+          </span>
+        </TooltipTrigger>
+        <TooltipContent>Disponible con una cuenta completa. En el demo solo se explora.</TooltipContent>
+      </Tooltip>
+    );
+  }
+  return (
+    <Button asChild className="destello h-10 cursor-pointer px-4 active:scale-[0.98]">
+      <label>
+        <input
+          type="file"
+          accept=".pdf,.jpg,.jpeg,.png,.tiff"
+          className="sr-only"
+          disabled={uploading}
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) onPick(file);
+            e.target.value = "";
+          }}
+        />
+        <FileUp className="size-4" aria-hidden />
+        {uploading ? "Subiendo…" : "Subir factura"}
+      </label>
+    </Button>
+  );
+}
+
+function Stats({
   summary,
   pendingFields,
+  loading,
 }: {
-  summary: AggregateSummary;
+  summary: AggregateSummary | null;
   pendingFields: number;
+  loading: boolean;
 }) {
-  // Una banda de cifras separadas por reglas, como el pie de un libro
-  // contable. Los montos van en la cara monoespaciada para que se alineen.
-  const incomplete = summary.invoice_count - summary.invoices_with_total;
-
+  if (loading) {
+    return (
+      <div className="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {[0, 1, 2, 3].map((i) => (
+          <Skeleton key={i} className="h-28 rounded-2xl" />
+        ))}
+      </div>
+    );
+  }
+  const incomplete = summary ? summary.invoice_count - summary.invoices_with_total : 0;
   return (
-    <section className="mt-8 border-y border-rule-strong">
-      <dl className="grid divide-y divide-rule sm:grid-cols-2 sm:divide-x sm:divide-y-0 lg:grid-cols-4">
-        <Figure label="Facturas leídas" value={String(summary.invoice_count)} />
-        <Figure
-          label="Total facturado"
-          value={money(summary.total_sum)}
-          note={
-            incomplete > 0
-              ? `sobre ${summary.invoices_with_total} de ${summary.invoice_count}`
-              : undefined
-          }
-        />
-        <Figure label="IVA acumulado" value={money(summary.tax_sum)} />
-        <Figure
-          label="Campos por revisar"
-          value={String(pendingFields)}
-          tone={pendingFields > 0 ? "flag" : "verified"}
-        />
-      </dl>
-    </section>
+    <dl className="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <Stat icon={Receipt} label="Facturas leídas" value={summary?.invoice_count ?? 0} index={0} />
+      <Stat
+        icon={Wallet}
+        label="Total facturado"
+        value={summary?.total_sum ?? 0}
+        money
+        note={
+          incomplete > 0 && summary
+            ? `Sobre ${summary.invoices_with_total} de ${summary.invoice_count} con total`
+            : undefined
+        }
+        index={1}
+      />
+      <Stat icon={Receipt} label="IVA acumulado" value={summary?.tax_sum ?? 0} money index={2} />
+      <Stat
+        icon={ScanSearch}
+        label="Campos por revisar"
+        value={pendingFields}
+        tone={pendingFields > 0 ? "flag" : "ok"}
+        note={pendingFields > 0 ? "Esperan confirmación humana" : "Todo verificado"}
+        index={3}
+      />
+    </dl>
   );
 }
 
-function Figure({
+function Stat({
+  icon: Icon,
   label,
   value,
+  money,
   note,
   tone,
+  index,
 }: {
+  icon: LucideIcon;
   label: string;
-  value: string;
+  value: number;
+  money?: boolean;
   note?: string;
-  tone?: "flag" | "verified";
+  tone?: "flag" | "ok";
+  index: number;
 }) {
-  const color =
-    tone === "flag" ? "text-flag" : tone === "verified" ? "text-verified" : "text-ink";
+  const still = useReducedMotion();
   return (
-    <div className="px-4 py-4 first:pl-0">
-      <dt className="text-sm text-ink-muted">{label}</dt>
-      <dd className={`figure mt-1 text-xl ${color}`}>{value}</dd>
-      {note && <dd className="mt-0.5 text-sm text-ink-muted">{note}</dd>}
-    </div>
+    <motion.div
+      initial={still ? false : { opacity: 0, y: 12 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ delay: still ? 0 : index * 0.06, duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+      className={cn(
+        "group relative overflow-hidden rounded-2xl border bg-card/80 p-4 backdrop-blur transition-shadow hover:shadow-[0_18px_40px_-28px_color-mix(in_oklab,var(--primary)_60%,transparent)]",
+        tone === "flag" && "border-atencion-tinta/25 bg-atencion-lavado",
+      )}
+    >
+      <dt className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+        <span
+          className={cn(
+            "grid size-6 place-items-center rounded-md",
+            tone === "flag"
+              ? "bg-resaltador/40 text-atencion-tinta"
+              : tone === "ok"
+                ? "bg-verificado/12 text-verificado"
+                : "bg-primary/10 text-primary",
+          )}
+        >
+          <Icon className="size-3.5" aria-hidden />
+        </span>
+        {label}
+      </dt>
+      <dd className="mt-3">
+        <CountUp
+          value={value}
+          decimals={money ? 2 : 0}
+          prefix={money ? "$" : ""}
+          className={cn(
+            "figure text-2xl font-semibold tracking-tight",
+            tone === "flag" && "text-atencion-tinta",
+          )}
+        />
+      </dd>
+      {note && <dd className="mt-1 text-xs text-muted-foreground">{note}</dd>}
+    </motion.div>
   );
 }
 
-function StatusTag({ status }: { status: string }) {
-  const color =
-    status === "needs_review" || status === "failed"
-      ? "text-flag"
-      : status === "completed"
-        ? "text-verified"
-        : "text-ink-muted";
+function Empty({ canUpload }: { canUpload: boolean }) {
   return (
-    <span className={`shrink-0 text-sm ${color}`}>
-      {STATUS_LABEL[status] ?? status}
-    </span>
+    <div className="flex flex-col items-center gap-3 px-6 py-14 text-center">
+      <span className="flotar grid size-12 place-items-center rounded-2xl bg-primary/10 text-primary">
+        <FileUp className="size-5" aria-hidden />
+      </span>
+      <p className="font-medium">Todavía no hay facturas</p>
+      <p className="max-w-sm text-sm text-muted-foreground">
+        {canUpload
+          ? "Sube un PDF, un escaneo o una foto, o arrástralo aquí. El resto lo hace DocuFlow."
+          : "Cuando una cuenta completa suba facturas, aparecerán aquí."}
+      </p>
+    </div>
   );
 }

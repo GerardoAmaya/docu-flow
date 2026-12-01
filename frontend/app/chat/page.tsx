@@ -1,9 +1,30 @@
 "use client";
 
-import { useState } from "react";
+/**
+ * Preguntarle a las facturas.
+ *
+ * Cada respuesta trae sus citas, y cada cita abre la pagina original con el
+ * renglon resaltado. Las citas que el modelo invento no se muestran: el
+ * contador de descartadas lo dice en voz alta.
+ */
+import {
+  ArrowRight,
+  ArrowUp,
+  BadgeCheck,
+  FileText,
+  Info,
+  MessageSquareQuote,
+  Sparkles,
+} from "lucide-react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+
+import { LogoMark } from "@/components/brand/Logo";
+import { UserAvatar } from "@/components/UserAvatar";
 import { ApiError, ChatAnswer, extraApi } from "@/lib/api";
 import { useSession } from "@/lib/session";
+import { cn } from "@/lib/utils";
 
 const EXAMPLES = [
   "¿Qué le compré a Distribuidora Cuscatlán?",
@@ -22,8 +43,14 @@ export default function ChatPage() {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [asking, setAsking] = useState(false);
   const { profile, isDemo, setProfile } = useSession();
+  const still = useReducedMotion();
+  const endRef = useRef<HTMLDivElement>(null);
   const remaining = profile?.chat_quota.remaining ?? null;
   const exhausted = remaining !== null && remaining <= 0;
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: still ? "auto" : "smooth", block: "end" });
+  }, [turns, still]);
 
   async function ask(text: string) {
     const trimmed = text.trim();
@@ -35,9 +62,7 @@ export default function ChatPage() {
 
     try {
       const answer = await extraApi.ask(trimmed);
-      setTurns((prev) =>
-        prev.map((t, i) => (i === prev.length - 1 ? { ...t, answer } : t)),
-      );
+      setTurns((prev) => prev.map((t, i) => (i === prev.length - 1 ? { ...t, answer } : t)));
       if (profile && answer.quota_remaining !== null) {
         setProfile({
           ...profile,
@@ -49,154 +74,266 @@ export default function ChatPage() {
       if (err instanceof ApiError && err.status === 429 && profile) {
         setProfile({ ...profile, chat_quota: { ...profile.chat_quota, remaining: 0 } });
       }
-      setTurns((prev) =>
-        prev.map((t, i) => (i === prev.length - 1 ? { ...t, error: message } : t)),
-      );
+      setTurns((prev) => prev.map((t, i) => (i === prev.length - 1 ? { ...t, error: message } : t)));
     } finally {
       setAsking(false);
     }
   }
 
   return (
-    <main className="mx-auto max-w-3xl px-6 py-10">
-      <h1 className="text-3xl font-semibold tracking-tight">Preguntar</h1>
-      <p className="mt-2 text-ink-soft">
-        Cada afirmación viene con la cita del documento de donde salió. Hacé clic en
-        una cita para ver el renglón resaltado sobre la página original.
-      </p>
+    <main className="relative isolate mx-auto flex min-h-[calc(100dvh-3.5rem)] max-w-3xl flex-col px-4 sm:px-6">
+      <div aria-hidden className="pointer-events-none fixed inset-0 -z-10 opacity-60">
+        <div className="aurora">
+          <div className="aurora-mancha aurora-cobalto" />
+          <div className="aurora-mancha aurora-resaltador" />
+        </div>
+      </div>
 
-      {profile && remaining !== null && (
-        <p
-          className={
-            "mt-4 inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-medium " +
-            (exhausted ? "bg-flag-wash text-flag" : "bg-paper-sunk text-ink-soft")
-          }
-        >
-          <span className="figure">{remaining}</span>
-          {exhausted
-            ? isDemo
-              ? "preguntas: llegaste al límite del demo por hoy"
-              : "preguntas: llegaste al límite de hoy"
-            : remaining === 1
-              ? "pregunta disponible hoy"
-              : "preguntas disponibles hoy"}
-        </p>
-      )}
+      {/* La entrada va aqui y no en <main>: su transform haria que la aurora
+          `fixed` se midiera contra el chat y no contra la ventana. */}
+      <div className="pagina-entra flex-1 pt-10 pb-6">
+        {turns.length === 0 ? (
+          <Intro onPick={ask} disabled={exhausted} />
+        ) : (
+          <ol className="space-y-8">
+            {turns.map((turn, index) => (
+              <li key={index} className="space-y-4">
+                <motion.div
+                  initial={still ? false : { opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  className="flex justify-end gap-3"
+                >
+                  <p className="max-w-[85%] rounded-2xl rounded-tr-md bg-primary px-4 py-2.5 text-primary-foreground shadow-sm">
+                    {turn.question}
+                  </p>
+                  {profile && (
+                    <UserAvatar
+                      name={profile.display_name ?? profile.email}
+                      src={profile.picture_url}
+                      role={profile.role}
+                      className="size-8"
+                    />
+                  )}
+                </motion.div>
 
-      {turns.length === 0 && (
-        <ul className="mt-6 flex flex-wrap gap-2">
-          {EXAMPLES.map((example) => (
-            <li key={example}>
-              <button
-                type="button"
-                onClick={() => ask(example)}
-                className="border border-rule px-3 py-1.5 text-sm text-ink-soft transition-colors hover:bg-paper-sunk hover:text-ink"
-              >
-                {example}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+                <div className="flex gap-3">
+                  <LogoMark className="size-8 shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    {turn.error ? (
+                      <p className="rounded-2xl rounded-tl-md border border-destructive/30 bg-destructive/8 px-4 py-3 text-sm text-destructive">
+                        No se pudo responder. {turn.error}
+                      </p>
+                    ) : turn.answer ? (
+                      <Answer answer={turn.answer} />
+                    ) : (
+                      <Thinking />
+                    )}
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ol>
+        )}
+        <div ref={endRef} />
+      </div>
 
-      <ol className="mt-8 space-y-8">
-        {turns.map((turn, index) => (
-          <li key={index}>
-            <p className="border-l-2 border-ink pl-4 text-lg">{turn.question}</p>
-
-            {turn.error ? (
-              <p className="mt-3 bg-flag-wash px-3 py-2 text-sm text-flag">
-                No se pudo responder. {turn.error}
-              </p>
-            ) : turn.answer ? (
-              <Answer answer={turn.answer} />
-            ) : (
-              <p className="mt-3 text-ink-muted">Buscando en los documentos…</p>
-            )}
-          </li>
-        ))}
-      </ol>
-
-      <div className="mt-8 flex gap-2">
-        <input
-          value={question}
-          onChange={(e) => setQuestion(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") ask(question);
+      {/* Compositor fijo abajo, en vidrio: la conversacion pasa por detras. */}
+      <div className="sticky bottom-0 -mx-4 bg-gradient-to-t from-background via-background/90 to-transparent px-4 pt-6 pb-5 sm:-mx-6 sm:px-6">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            ask(question);
           }}
-          placeholder="Preguntá algo sobre tus facturas"
-          className="w-full border border-rule bg-paper px-3 py-2.5 placeholder:text-ink-muted"
-        />
-        <button
-          type="button"
-          onClick={() => ask(question)}
-          disabled={asking || !question.trim() || exhausted}
-          className="shrink-0 bg-ink px-5 py-2.5 text-paper transition-opacity disabled:opacity-40"
+          className={cn(
+            "flex items-center gap-2 rounded-2xl border bg-card/90 p-1.5 pl-4 shadow-[0_20px_50px_-30px_color-mix(in_oklab,var(--primary)_60%,transparent)] backdrop-blur-xl transition-shadow focus-within:border-primary/50 focus-within:ring-4 focus-within:ring-primary/10",
+            exhausted && "opacity-60",
+          )}
         >
-          {asking ? "Buscando" : "Preguntar"}
-        </button>
+          <input
+            value={question}
+            onChange={(e) => setQuestion(e.target.value)}
+            disabled={exhausted}
+            placeholder={exhausted ? "Sin preguntas disponibles por hoy" : "Pregúntale algo a tus facturas"}
+            aria-label="Pregunta"
+            className="h-10 w-full bg-transparent outline-none placeholder:text-muted-foreground"
+          />
+          <button
+            type="submit"
+            disabled={asking || !question.trim() || exhausted}
+            aria-label="Preguntar"
+            className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground transition-all hover:brightness-110 active:scale-95 disabled:opacity-40"
+          >
+            <ArrowUp className="size-4" />
+          </button>
+        </form>
+        {remaining !== null && (
+          <p
+            className={cn(
+              "mt-2 text-center text-xs",
+              exhausted ? "text-atencion-tinta" : "text-muted-foreground",
+            )}
+          >
+            {exhausted
+              ? isDemo
+                ? "Llegaste al límite de preguntas del demo por hoy. Vuelve mañana."
+                : "Llegaste al límite de preguntas de hoy."
+              : `${remaining} ${remaining === 1 ? "pregunta disponible" : "preguntas disponibles"} hoy · cada respuesta trae sus citas`}
+          </p>
+        )}
       </div>
     </main>
   );
 }
 
+function Intro({ onPick, disabled }: { onPick: (q: string) => void; disabled: boolean }) {
+  const still = useReducedMotion();
+  return (
+    <div className="flex flex-col items-center pt-8 text-center sm:pt-16">
+      <motion.span
+        initial={still ? false : { scale: 0.7, opacity: 0, rotate: -10 }}
+        animate={{ scale: 1, opacity: 1, rotate: 0 }}
+        transition={{ type: "spring", stiffness: 380, damping: 16 }}
+        className="grid size-14 place-items-center rounded-2xl bg-primary/10 text-primary ring-1 ring-primary/15"
+      >
+        <MessageSquareQuote className="size-6" />
+      </motion.span>
+      <h1 className="mt-5 text-3xl font-semibold tracking-[-0.03em] text-balance sm:text-4xl">
+        Pregúntale a tus <span className="texto-degradado">facturas</span>
+      </h1>
+      <p className="mt-3 max-w-md text-pretty text-muted-foreground">
+        Cada afirmación viene con la cita del documento de donde salió. Toca una cita para ver
+        el renglón resaltado sobre la página original.
+      </p>
+      <ul className="mt-8 grid w-full gap-2 sm:grid-cols-3">
+        {EXAMPLES.map((example, i) => (
+          <motion.li
+            key={example}
+            initial={still ? false : { opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: still ? 0 : 0.15 + i * 0.07 }}
+          >
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => onPick(example)}
+              className="group flex h-full w-full flex-col justify-between gap-3 rounded-xl border bg-card/80 p-3.5 text-left text-sm backdrop-blur transition-all hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-[0_14px_30px_-22px_color-mix(in_oklab,var(--primary)_70%,transparent)] disabled:pointer-events-none disabled:opacity-50"
+            >
+              <Sparkles className="size-4 text-primary" />
+              <span className="flex items-end justify-between gap-2">
+                {example}
+                <ArrowRight className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
+              </span>
+            </button>
+          </motion.li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** Mientras busca: el haz de escaneo de la marca recorre unos renglones. */
+function Thinking() {
+  return (
+    <div className="rounded-2xl rounded-tl-md border bg-card/80 px-4 py-3">
+      <p className="text-sm text-muted-foreground">Buscando en las facturas…</p>
+      <div className="relative mt-3 space-y-2 overflow-hidden">
+        {[88, 72, 80].map((w, i) => (
+          <div key={i} className="h-2 rounded-full bg-foreground/8" style={{ width: `${w}%` }} />
+        ))}
+        <div aria-hidden className="escaneando absolute inset-0 text-resaltador" />
+      </div>
+    </div>
+  );
+}
+
 function Answer({ answer }: { answer: ChatAnswer }) {
+  const still = useReducedMotion();
   const partialAggregate = answer.is_aggregate_question && !answer.covers_full_corpus;
 
   return (
-    <div className="mt-4">
-      <p className="whitespace-pre-wrap leading-relaxed">{answer.answer}</p>
+    <motion.div
+      initial={still ? false : { opacity: 0, y: 6, filter: "blur(4px)" }}
+      animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
+      transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+      className="rounded-2xl rounded-tl-md border bg-card/90 px-4 py-3 shadow-sm backdrop-blur"
+    >
+      <p className="leading-relaxed whitespace-pre-wrap">{answer.answer}</p>
 
       {partialAggregate && (
         // El RAG solo ve los fragmentos que recupero la busqueda. Para sumas y
-        // conteos eso significa responder sobre una muestra, y el usuario tiene
-        // que saberlo antes de usar el numero.
-        <p className="mt-3 border-l-2 border-flag bg-flag-wash px-3 py-2 text-sm text-flag">
-          Esta respuesta cubre solo los {answer.retrieved_chunks} fragmentos
-          recuperados, no todas las facturas. Para sumas exactas, mirá el total en la
-          página de facturas.
+        // conteos eso es responder sobre una muestra, y hay que saberlo antes
+        // de usar el numero.
+        <p className="mt-3 flex gap-2 rounded-lg border border-atencion-tinta/30 bg-atencion-lavado px-3 py-2 text-sm text-atencion-tinta">
+          <Info className="mt-0.5 size-4 shrink-0" />
+          <span>
+            Cubre solo los {answer.retrieved_chunks} fragmentos recuperados, no todas las
+            facturas. Para sumas exactas, mira el total en{" "}
+            <Link href="/" className="font-medium underline underline-offset-2">
+              Facturas
+            </Link>
+            .
+          </span>
         </p>
       )}
 
       {answer.citations.length > 0 && (
-        <div className="mt-5">
-          <p className="text-sm text-ink-muted">
+        <div className="mt-4 border-t pt-3">
+          <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+            <BadgeCheck className="size-3.5 text-verificado" />
             {answer.citations.length}{" "}
             {answer.citations.length === 1 ? "cita verificada" : "citas verificadas"}
             {answer.discarded_citations > 0 &&
               ` · ${answer.discarded_citations} descartadas por no encontrarse en el original`}
           </p>
-          <ul className="mt-2 divide-y divide-rule border-y border-rule">
-            {answer.citations.map((citation, index) => (
-              <li key={index}>
-                <Link
-                  href={citationHref(citation)}
-                  className="block py-2.5 transition-colors hover:bg-paper-sunk"
+          <ul className="mt-2 grid gap-2">
+            <AnimatePresence initial>
+              {answer.citations.map((citation, index) => (
+                <motion.li
+                  key={index}
+                  initial={still ? false : { opacity: 0, x: -6 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  transition={{ delay: still ? 0 : 0.15 + index * 0.06 }}
                 >
-                  <span className="block text-ink">“{citation.quote}”</span>
-                  <span className="mt-1 block text-sm text-link">
-                    {citation.filename}
-                    {citation.page_number ? `, página ${citation.page_number}` : ""}
-                    {citation.bbox ? " · ver en el documento" : ""}
-                  </span>
-                </Link>
-              </li>
-            ))}
+                  <Link
+                    href={citationHref(citation)}
+                    className="group block rounded-xl border bg-background/60 px-3 py-2.5 transition-all hover:border-primary/40 hover:bg-primary/[0.04]"
+                  >
+                    <span className="block text-sm text-pretty">
+                      <span className="marcatextos [animation-delay:0.3s]">“{citation.quote}”</span>
+                    </span>
+                    <span className="mt-1.5 flex items-center gap-1.5 text-xs text-primary">
+                      <FileText className="size-3.5" />
+                      {citation.filename}
+                      {citation.page_number ? ` · página ${citation.page_number}` : ""}
+                      {citation.bbox && (
+                        <span className="ml-auto inline-flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+                          Ver en la factura <ArrowRight className="size-3" />
+                        </span>
+                      )}
+                    </span>
+                  </Link>
+                </motion.li>
+              ))}
+            </AnimatePresence>
           </ul>
         </div>
       )}
 
       {!answer.sufficient_context && answer.citations.length === 0 && (
-        <p className="mt-3 text-sm text-ink-muted">
-          Los documentos cargados no contienen esa información.
+        <p className="mt-3 text-sm text-muted-foreground">
+          Las facturas cargadas no contienen esa información.
         </p>
       )}
-    </div>
+    </motion.div>
   );
 }
 
 /** Enlaza al documento pasando la zona a resaltar en la URL. */
-function citationHref(citation: { document_id: string; page_number: number | null; bbox: { x: number; y: number; w: number; h: number } | null }): string {
+function citationHref(citation: {
+  document_id: string;
+  page_number: number | null;
+  bbox: { x: number; y: number; w: number; h: number } | null;
+}): string {
   const params = new URLSearchParams();
   if (citation.page_number) params.set("page", String(citation.page_number));
   if (citation.bbox) {
