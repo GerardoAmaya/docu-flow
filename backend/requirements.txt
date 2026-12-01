@@ -10,6 +10,8 @@ alembic==1.14.0
 pgvector==0.3.6
 
 celery==5.4.0
+# Fijado: kombu >= 5.5 exige redis-py >= 6.1 y rompe el worker al arrancar.
+kombu==5.4.2
 redis==5.2.1
 
 pytesseract==0.3.13
