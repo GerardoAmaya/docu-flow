@@ -1,146 +1,220 @@
 # Despliegue
 
-Cuatro piezas: Postgres con pgvector, Redis, el backend, y el frontend.
-La combinación de abajo es la que menos cuentas y menos configuración pide.
+Tres piezas: Postgres con pgvector, el backend (API + worker + Redis en una VM)
+y el frontend. La combinación de abajo entra completa en capas gratuitas.
 
 | Pieza | Proveedor | Por qué |
 |---|---|---|
 | Postgres + pgvector | Neon | Capa gratuita con pgvector disponible |
-| Redis | Upstash | Capa gratuita, protocolo Redis estándar |
-| Backend (API + worker) | Railway | Construye el Dockerfile y permite montar un volumen |
+| Backend (API + worker + Redis + HTTPS) | GCP Compute Engine, e2-micro | Gratis siempre, con disco persistente para `/data` |
 | Frontend | Vercel | Next.js sin configuración |
+
+Lo único que cuesta dinero son los tokens: Claude para extraer y responder,
+Voyage para embeddings (tiene capa gratuita).
 
 ---
 
 ## 1. Postgres
 
-Creá un proyecto en Neon y habilitá la extensión desde su consola SQL:
+Creá un proyecto en Neon y habilitá las extensiones desde su consola SQL:
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS vector;
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 ```
 
-Copiá la cadena de conexión y adaptá el prefijo, porque Neon la entrega en
-formato `postgresql://` y este proyecto usa el driver psycopg 3:
+Neon entrega la cadena en formato `postgresql://`; este proyecto usa psycopg 3,
+así que cambiá el prefijo:
 
 ```
 postgresql+psycopg://usuario:clave@host/basedatos?sslmode=require
 ```
 
-Las migraciones corren solas al arrancar el contenedor; no hace falta
-ejecutarlas a mano.
+Las migraciones corren solas al arrancar el contenedor.
 
-## 2. Redis
+## 2. La VM
 
-Creá una base en Upstash y copiá la URL `rediss://` (con dos eses: es TLS).
+### Condiciones para que sea gratis
+
+La capa gratuita de Compute Engine cubre **una** e2-micro por cuenta de
+facturación, y solo si se cumple todo esto:
+
+- región `us-east1`, `us-west1` o `us-central1`;
+- disco **`pd-standard`** de hasta 30 GB. La consola propone `pd-balanced` por
+  defecto, y ese **se cobra**;
+- ninguna otra e2-micro encendida en la misma cuenta de facturación.
+
+La IP externa de esa VM no se cobra dentro de la capa gratuita.
+
+Usá un proyecto de GCP propio para la demo y ponele una alerta de presupuesto
+de 1 USD. La alerta avisa, no frena el gasto, pero alcanza para enterarse de
+una configuración equivocada antes de fin de mes.
+
+### Crearla
+
+```bash
+PROJECT=tu-proyecto
+gcloud compute firewall-rules create allow-web --project=$PROJECT \
+  --allow=tcp:80,tcp:443 --target-tags=web
+
+gcloud compute instances create docuflow --project=$PROJECT \
+  --zone=us-east1-b --machine-type=e2-micro \
+  --boot-disk-type=pd-standard --boot-disk-size=30GB \
+  --image-family=debian-12 --image-project=debian-cloud \
+  --tags=web --metadata-from-file=startup-script=startup.sh
+```
+
+`startup.sh` agrega 2 GB de swap e instala Docker:
+
+```bash
+#!/bin/bash
+if [ ! -f /swapfile ]; then
+  fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile
+  echo '/swapfile none swap sw 0 0' >> /etc/fstab
+fi
+swapon -a
+command -v docker >/dev/null || curl -fsSL https://get.docker.com | sh
+```
+
+**El swap no es opcional.** 1 GB de RAM alcanza para la API, el worker y
+Tesseract porque los embeddings van por la API de Voyage y no hay torch en la
+imagen. Pero OCR a 300 DPI sobre una foto grande deja picos que, sin swap,
+terminan en el OOM killer.
+
+Esperá a que el script termine antes de seguir: si lanzás `docker compose`
+mientras Docker se instala, falla con `docker.sock: no such file`.
 
 ## 3. Backend
 
-En Railway, creá un servicio desde el repositorio de GitHub y apuntá el
-directorio raíz del build a `backend/`.
-
-**Montá un volumen en `/data`.** Sin él, las imágenes de página se pierden en
-cada despliegue y la pantalla de revisión queda sin fondo.
-
-Variables de entorno:
+Copiá `backend/` y `deploy/gcp/` a la VM conservando la estructura, y creá
+`deploy/gcp/.env.prod` **directamente en la VM** (nunca va al repo):
 
 ```
 DATABASE_URL=postgresql+psycopg://...?sslmode=require
-REDIS_URL=rediss://...
 ANTHROPIC_API_KEY=sk-ant-...
 MOCK_LLM=false
+VOYAGE_API_KEY=...
+EMBEDDING_PROVIDER=voyage
 CORS_ORIGINS=https://tu-frontend.vercel.app
-STORAGE_DIR=/data/uploads
-PAGE_IMAGE_DIR=/data/pages
-CELERY_CONCURRENCY=1
+AUTH_PASSWORD=una-contraseña-larga-y-aleatoria
 CHUNK_SIZE_CHARS=350
 CHUNK_OVERLAP_CHARS=80
 PRICE_INPUT_PER_MTOK={"claude-haiku-4-5-20251001": 1.0}
 PRICE_OUTPUT_PER_MTOK={"claude-haiku-4-5-20251001": 5.0}
 ```
 
-Verificá los precios reales en claude.com/pricing antes de dejarlos fijos.
+Verificá los precios en claude.com/pricing antes de dejarlos fijos.
 
-En la configuración del build, pasá `PRELOAD_EMBEDDINGS=true` como argumento.
-Agranda la imagen pero evita que el primer request espere una descarga de
-450 MB.
-
-Cuando termine el despliegue:
+Levantalo:
 
 ```bash
-curl https://tu-api.up.railway.app/health
+cd ~/docuflow/deploy/gcp
+echo "DOMAIN=34-26-167-167.sslip.io" > .env   # tu IP con guiones
+sudo docker compose up -d --build
 ```
 
-Esperás `pgvector: true` y `mock_llm: false`.
+Qué corre ([`deploy/gcp/docker-compose.yml`](deploy/gcp/docker-compose.yml)):
+
+- **api**: el Dockerfile de `backend/`, que migra, reencola documentos
+  atascados y levanta uvicorn y el worker de Celery en el mismo contenedor.
+- **redis**: local, sin persistencia. Celery consulta el broker
+  constantemente; un Redis gestionado gratuito agota su cuota de comandos en
+  días.
+- **caddy**: HTTPS con Let's Encrypt. `sslip.io` resuelve
+  `34-26-167-167.sslip.io` a esa IP, lo que basta para obtener un certificado
+  sin comprar dominio. Hace falta HTTPS sí o sí: el frontend se sirve por
+  HTTPS y el navegador bloquea llamadas a una API en HTTP plano.
+
+El build en una e2-micro tarda varios minutos.
+
+```bash
+curl https://34-26-167-167.sslip.io/health
+```
+
+Esperás `pgvector: true`, `mock_llm: false` y **`auth_enabled: true`**. Si
+`auth_enabled` sale en `false`, falta `AUTH_PASSWORD` y la API está abierta a
+cualquiera.
 
 ## 4. Datos de la demo
 
-Una demo vacía no demuestra nada. Cargá los fixtures:
-
 ```bash
-python scripts/seed_demo.py --api https://tu-api.up.railway.app
+AUTH_PASSWORD=... python scripts/seed_demo.py --api https://34-26-167-167.sslip.io
 ```
 
 Sube las 12 facturas, espera a que se procesen e imprime la cola de revisión.
-Es idempotente: la deduplicación por hash evita reprocesar si lo corrés dos
-veces.
-
+Es idempotente: la deduplicación por hash evita crear documentos repetidos.
 Cuesta unos cinco centavos en tokens.
+
+**Antes de reprocesar, confirmá que la API key de Anthropic tiene saldo.**
+Reprocesar borra primero los campos extraídos y después llama al modelo. Sin
+crédito, el documento queda en `failed` y sin los datos que tenía. Probá con
+un solo documento antes de lanzar todos.
 
 ## 5. Frontend
 
-En Vercel, importá el repositorio y poné `frontend` como directorio raíz.
+En Vercel, importá el repositorio con `frontend` como directorio raíz:
 
 ```
-NEXT_PUBLIC_API_URL=https://tu-api.up.railway.app
+NEXT_PUBLIC_API_URL=https://34-26-167-167.sslip.io
 ```
 
-Después del primer despliegue, volvé a Railway y actualizá `CORS_ORIGINS` con
-el dominio real que te asignó Vercel. Es el paso que más se olvida: sin él, el
-sitio carga pero ninguna llamada a la API funciona y la consola del navegador
-se llena de errores de CORS.
+`NEXT_PUBLIC_*` se incrusta en el bundle **al construir**. Si cambiás la
+variable, hay que redesplegar; un push que ya estaba construyendo se queda con
+el valor viejo.
+
+Y `CORS_ORIGINS` en el `.env.prod` tiene que tener el dominio real de Vercel.
+Sin eso el sitio carga, pero ninguna llamada a la API funciona.
 
 ---
 
 ## Verificación
 
 ```bash
-API=https://tu-api.up.railway.app
+API=https://34-26-167-167.sslip.io
 
 curl -s $API/health | python3 -m json.tool
-curl -s "$API/documents?limit=20" | python3 -c "import sys,json; print(len(json.load(sys.stdin)['items']), 'documentos')"
-curl -s $API/review/queue | python3 -m json.tool
-curl -s $API/invoices/summary | python3 -m json.tool
+curl -s -o /dev/null -w "%{http_code}\n" $API/documents     # 401: auth activa
+
+TOKEN=$(curl -s -X POST $API/auth/login -H 'Content-Type: application/json' \
+  -d "{\"password\":\"$AUTH_PASSWORD\"}" | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])')
+curl -s $API/review/queue -H "Authorization: Bearer $TOKEN" | python3 -m json.tool
+curl -s $API/stats/cost   -H "Authorization: Bearer $TOKEN" | python3 -m json.tool
 ```
 
-Y en el navegador: abrí el frontend, entrá a `hard_01.jpg`, hacé clic en
+Y en el navegador: entrá con la contraseña, abrí `hard_01.jpg`, hacé clic en
 distintos campos y comprobá que el recuadro se mueve sobre la imagen.
 
 ## Costo
 
-Neon, Upstash y Vercel entran en sus capas gratuitas a esta escala. Railway
-cobra por memoria y tiempo de ejecución; con el modelo de embeddings cargado
-en dos procesos son entre 1 y 1.5 GB, lo que ronda unos pocos dólares al mes.
+Hospedaje: 0 USD si la VM cumple las condiciones de la sección 2.
 
-Para bajarlo: `EMBEDDING_MODEL=intfloat/multilingual-e5-small` con
-`EMBEDDING_DIM=384` usa bastante menos memoria, pero cambia la dimensión del
-vector y exige una migración de la columna `embedding` y reindexar todo.
+Tokens: unos 0.4 centavos por factura en la extracción (Haiku). El costo real
+queda registrado en `llm_calls` y se consulta en `/stats/cost`. Las respuestas
+del chat usan Sonnet; si su precio no está en `PRICE_*_PER_MTOK`, esas llamadas
+no suman al costo reportado.
 
-Cuando ya no necesites la demo, pausá el servicio.
+Poné un límite de gasto mensual en la consola de Anthropic. Es lo único que
+frena el gasto de verdad: las alertas de GCP solo avisan.
 
 ## Decisiones y limitaciones
 
+**Autenticación por contraseña compartida.** La demo es pública en internet y
+cada uso gasta tokens; sin login, cualquiera con el enlace podía subir
+documentos y vaciar el saldo. Una sola contraseña (`AUTH_PASSWORD`) emite
+tokens firmados que duran 7 días, y cambiarla los invalida todos. Para uso
+real haría falta usuarios y aislamiento por organización.
+
 **API y worker corren en el mismo contenedor.** Ambos necesitan el mismo
-`/data` y los volúmenes de los PaaS se montan en un solo servicio. En local
-siguen separados vía docker-compose. A volumen real, lo correcto sería mover
-los archivos a almacenamiento de objetos y separarlos de nuevo, lo que además
-permitiría escalar el worker de forma independiente.
+`/data`: el worker escribe las imágenes de página y la API las sirve. A
+volumen real, lo correcto es mover los archivos a almacenamiento de objetos
+(Cloud Storage) y separarlos.
 
-**El almacenamiento es un volumen, no un bucket.** Funciona para una demo y
-falla en cuanto haya más de una instancia: cada una vería sus propios
-archivos.
+**Los archivos viven en el disco de la VM.** Si la VM se borra, se pierden
+los originales y las imágenes de página, aunque la base en Neon siga intacta.
+Así se cayó la versión anterior en Railway: al desaparecer el servicio
+desapareció el volumen. Se recupera resubiendo los fixtures (el hash
+reconstruye la misma ruta) y reprocesando.
 
-**No hay autenticación.** Cualquiera con el enlace puede subir documentos y
-leer los que hay. Es deliberado para una demo pública; en un despliegue real
-haría falta autenticación y aislamiento por organización.
+**La IP es efímera.** Sobrevive a reinicios, pero si detenés la VM y la
+volvés a encender puede cambiar. Entonces hay que actualizar `DOMAIN`,
+`NEXT_PUBLIC_API_URL` y redesplegar el frontend.

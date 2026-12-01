@@ -12,12 +12,14 @@ equipo exactamente que arreglar y que documentos rechazar en la entrada.
 Uso:
     python scripts/evaluate.py
     python scripts/evaluate.py --api http://localhost:8000 --markdown
+    AUTH_PASSWORD=... python scripts/evaluate.py --api https://<api-desplegada>
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 import unicodedata
@@ -45,9 +47,28 @@ COMPARED_FIELDS = [
 ]
 
 
+# Token de sesion; se llena en main() si hay AUTH_PASSWORD en el entorno.
+AUTH: dict[str, str] = {}
+
+
+def login(api: str, password: str) -> None:
+    request = urllib.request.Request(
+        f"{api}/auth/login",
+        data=json.dumps({"password": password}).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            AUTH["Authorization"] = f"Bearer {json.load(response)['token']}"
+    except urllib.error.HTTPError as exc:
+        sys.exit(f"Login fallido ({exc.code}). Revisa AUTH_PASSWORD.")
+
+
 def fetch(url: str) -> dict:
     try:
-        with urllib.request.urlopen(url, timeout=30) as response:
+        request = urllib.request.Request(url, headers=AUTH)
+        with urllib.request.urlopen(request, timeout=30) as response:
             return json.load(response)
     except urllib.error.URLError as exc:
         sys.exit(f"No pude alcanzar {url}: {exc}")
@@ -91,6 +112,9 @@ def main() -> None:
         sys.exit(f"No encuentro {GROUND_TRUTH}. Corre scripts/generate_fixtures.py primero.")
 
     truth = {t["file"]: t for t in json.loads(GROUND_TRUTH.read_text(encoding="utf-8"))}
+    if password := os.environ.get("AUTH_PASSWORD"):
+        login(args.api, password)
+
     documents = fetch(f"{args.api}/documents?limit=200")["items"]
 
     by_field: dict[str, list[int]] = defaultdict(list)

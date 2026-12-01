@@ -19,7 +19,10 @@ tablas de Postgres con un score de confianza por campo, marca los dudosos para
 revisión humana, y te deja preguntarle en lenguaje natural con citas a la página
 exacta.
 
-**[Demo en vivo](https://docu-flow-nine-xi.vercel.app)** · [API y documentación](https://docu-flow-production.up.railway.app/docs)
+**[Demo en vivo](https://docu-flow-nine-xi.vercel.app)** · [API y documentación](https://34-26-167-167.sslip.io/docs)
+
+La demo pide una contraseña compartida: cada uso consume tokens reales, así que
+el acceso es por invitación. Si querés verla, pedímela.
 
 La demo trae 12 facturas ya procesadas. Empezá por `hard_01.jpg` en la cola de
 revisión: es una foto degradada a propósito, y ahí se ve el flujo completo de
@@ -131,7 +134,7 @@ cuesta dinero solo donde aporta.
 Reproducir:
 
 ```bash
-python scripts/evaluate.py --api https://docu-flow-production.up.railway.app
+AUTH_PASSWORD=... python scripts/evaluate.py --api https://34-26-167-167.sslip.io
 ```
 
 ## Decisiones técnicas
@@ -296,7 +299,7 @@ Para desplegar, ver [DEPLOY.md](DEPLOY.md).
 | **Backend** | FastAPI, Celery, SQLAlchemy 2.0, migraciones Alembic reversibles y probadas en CI |
 | **Base de datos** | Modelado con procedencia y auditoría, índices HNSW y GIN, columnas generadas, deduplicación por trigramas |
 | **Frontend** | Next.js 16 con TypeScript, revisión visual con resaltado sobre la imagen original |
-| **Producción** | Docker, despliegue en Railway y Vercel, observabilidad de costo y latencia, GitHub Actions |
+| **Producción** | Docker, despliegue en GCP (Compute Engine) y Vercel, observabilidad de costo y latencia, GitHub Actions |
 
 ## Autor
 
