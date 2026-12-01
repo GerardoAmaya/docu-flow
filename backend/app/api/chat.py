@@ -2,18 +2,27 @@
 
 from __future__ import annotations
 
+import contextvars
+import json
+import logging
+import queue
+import threading
+
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.api.auth import chat_quota
-from app.core import rate_limit
+from app.core import progress, rate_limit
 from app.core.auth import SESSION_VISITOR, require
 from app.core.config import settings
-from app.core.db import get_db
+from app.core.db import SessionLocal, get_db
 from app.core.permissions import Permission, Role
 from app.models import User
 from app.schemas import ChatRequest, ChatResponse, CitationOut
-from app.services.rag import answer_question
+from app.services.rag import RAGAnswer, answer_question
+
+log = logging.getLogger("docuflow.chat")
 
 router = APIRouter(tags=["chat"])
 
@@ -73,6 +82,29 @@ def enforce_chat_quota(request: Request, db: Session, user: User) -> None:
         db.commit()
 
 
+def _to_response(result: RAGAnswer, quota_remaining: int | None) -> ChatResponse:
+    return ChatResponse(
+        question=result.question,
+        answer=result.answer,
+        sufficient_context=result.sufficient_context,
+        retrieved_chunks=result.retrieved,
+        discarded_citations=result.discarded_citations,
+        is_aggregate_question=result.is_aggregate_question,
+        covers_full_corpus=result.covers_full_corpus,
+        citations=[
+            CitationOut(
+                quote=c.quote,
+                document_id=c.document_id,
+                filename=c.filename,
+                page_number=c.page_number,
+                bbox=c.bbox,
+            )
+            for c in result.citations
+        ],
+        quota_remaining=quota_remaining,
+    )
+
+
 @router.post("/chat", response_model=ChatResponse)
 def chat(
     body: ChatRequest,
@@ -95,23 +127,67 @@ def chat(
         document_id=body.document_id,
         user_id=user.id,
     )
-    return ChatResponse(
-        question=result.question,
-        answer=result.answer,
-        sufficient_context=result.sufficient_context,
-        retrieved_chunks=result.retrieved,
-        discarded_citations=result.discarded_citations,
-        is_aggregate_question=result.is_aggregate_question,
-        covers_full_corpus=result.covers_full_corpus,
-        citations=[
-            CitationOut(
-                quote=c.quote,
-                document_id=c.document_id,
-                filename=c.filename,
-                page_number=c.page_number,
-                bbox=c.bbox,
-            )
-            for c in result.citations
-        ],
-        quota_remaining=chat_quota(request, db, user)["remaining"],
+    return _to_response(result, chat_quota(request, db, user)["remaining"])
+
+
+@router.post("/chat/stream")
+def chat_stream(
+    body: ChatRequest,
+    request: Request,
+    user: User = Depends(require(Permission.chat)),
+    db: Session = Depends(get_db),
+) -> StreamingResponse:
+    """La misma respuesta que /chat, avisando cada etapa mientras ocurre.
+
+    Una linea JSON por evento: `{"type": "stage", "stage": ...}` mientras
+    trabaja y `{"type": "result", "data": ...}` al final. La espera mas larga
+    (el turno con la API de embeddings) se anuncia con sus segundos, asi la
+    interfaz muestra un progreso real en vez de un spinner mudo.
+
+    El tope se cobra antes de empezar a transmitir: un 429 tiene que llegar
+    como 429, no a mitad de un stream que ya respondio 200.
+    """
+    enforce_chat_quota(request, db, user)
+    remaining = chat_quota(request, db, user)["remaining"]
+    user_id = user.id
+    events: queue.Queue[dict | None] = queue.Queue()
+
+    def work() -> None:
+        # Sesion propia: la de la dependencia se cierra cuando la ruta
+        # devuelve el StreamingResponse, antes de que este hilo termine.
+        progress.listen(
+            lambda stage, data: events.put({"type": "stage", "stage": stage, **data})
+        )
+        with SessionLocal() as own_db:
+            try:
+                result = answer_question(
+                    own_db,
+                    body.question,
+                    top_k=body.top_k,
+                    document_id=body.document_id,
+                    user_id=user_id,
+                )
+                data = _to_response(result, remaining).model_dump(mode="json")
+                events.put({"type": "result", "data": data})
+            except Exception:
+                log.exception("fallo el chat por streaming")
+                events.put({"type": "error", "message": "No se pudo responder la pregunta."})
+            finally:
+                events.put(None)
+
+    # copy_context para que el hilo nazca con su propio contexto, donde el
+    # oyente que instala no toca el de la peticion.
+    threading.Thread(target=contextvars.copy_context().run, args=(work,), daemon=True).start()
+
+    def stream():
+        yield json.dumps({"type": "stage", "stage": "started"}) + "\n"
+        while (event := events.get()) is not None:
+            yield json.dumps(event, ensure_ascii=False) + "\n"
+
+    return StreamingResponse(
+        stream(),
+        media_type="application/x-ndjson",
+        # Sin buffer en los proxies: cada etapa tiene que llegar al navegador
+        # cuando ocurre, no todas juntas al final.
+        headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
     )

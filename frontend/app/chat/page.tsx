@@ -22,7 +22,8 @@ import { useEffect, useRef, useState } from "react";
 
 import { LogoMark } from "@/components/brand/Logo";
 import { UserAvatar } from "@/components/UserAvatar";
-import { ApiError, ChatAnswer, extraApi } from "@/lib/api";
+import { AnswerProgress } from "@/components/chat/AnswerProgress";
+import { ApiError, ChatAnswer, ChatStage, extraApi } from "@/lib/api";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
@@ -36,6 +37,7 @@ interface Turn {
   question: string;
   answer: ChatAnswer | null;
   error: string | null;
+  stage: ChatStage | null;
 }
 
 export default function ChatPage() {
@@ -58,10 +60,12 @@ export default function ChatPage() {
 
     setQuestion("");
     setAsking(true);
-    setTurns((prev) => [...prev, { question: trimmed, answer: null, error: null }]);
+    setTurns((prev) => [...prev, { question: trimmed, answer: null, error: null, stage: null }]);
 
     try {
-      const answer = await extraApi.ask(trimmed);
+      const answer = await extraApi.askStream(trimmed, (stage) =>
+        setTurns((prev) => prev.map((t, i) => (i === prev.length - 1 ? { ...t, stage } : t))),
+      );
       setTurns((prev) => prev.map((t, i) => (i === prev.length - 1 ? { ...t, answer } : t)));
       if (profile && answer.quota_remaining !== null) {
         setProfile({
@@ -126,7 +130,7 @@ export default function ChatPage() {
                     ) : turn.answer ? (
                       <Answer answer={turn.answer} />
                     ) : (
-                      <Thinking />
+                      <AnswerProgress stage={turn.stage} />
                     )}
                   </div>
                 </div>
@@ -197,7 +201,11 @@ function Intro({ onPick, disabled }: { onPick: (q: string) => void; disabled: bo
       >
         <MessageSquareQuote className="size-6" />
       </motion.span>
-      <h1 className="mt-5 text-3xl font-semibold tracking-[-0.03em] text-balance sm:text-4xl">
+      <span className="mt-5 inline-flex items-center gap-1.5 rounded-full border bg-card/70 px-3 py-1 text-xs font-medium text-muted-foreground backdrop-blur">
+        <Sparkles className="size-3.5 text-[var(--indigo)]" aria-hidden />
+        Asistente <span className="texto-degradado font-semibold">IA</span> · Claude + búsqueda híbrida
+      </span>
+      <h1 className="mt-4 text-3xl font-semibold tracking-[-0.03em] text-balance sm:text-4xl">
         Pregúntale a tus <span className="texto-degradado">facturas</span>
       </h1>
       <p className="mt-3 max-w-md text-pretty text-muted-foreground">
@@ -227,21 +235,6 @@ function Intro({ onPick, disabled }: { onPick: (q: string) => void; disabled: bo
           </motion.li>
         ))}
       </ul>
-    </div>
-  );
-}
-
-/** Mientras busca: el haz de escaneo de la marca recorre unos renglones. */
-function Thinking() {
-  return (
-    <div className="rounded-2xl rounded-tl-md border bg-card/80 px-4 py-3">
-      <p className="text-sm text-muted-foreground">Buscando en las facturas…</p>
-      <div className="relative mt-3 space-y-2 overflow-hidden">
-        {[88, 72, 80].map((w, i) => (
-          <div key={i} className="h-2 rounded-full bg-foreground/8" style={{ width: `${w}%` }} />
-        ))}
-        <div aria-hidden className="escaneando absolute inset-0 text-resaltador" />
-      </div>
     </div>
   );
 }

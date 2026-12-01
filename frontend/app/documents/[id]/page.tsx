@@ -21,6 +21,7 @@ import { useSearchParams } from "next/navigation";
 import { Suspense, use, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
+import { PageViewer } from "@/components/docs/PageViewer";
 import { ConfidenceBar, FileGlyph, StatusPill } from "@/components/docs/Status";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -64,7 +65,6 @@ function Review({ id }: { id: string }) {
   const [saving, setSaving] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [imageReady, setImageReady] = useState(false);
 
   // Una cita del chat llega con la zona a resaltar en la URL. Mientras esa
   // marca esta activa manda sobre el campo seleccionado.
@@ -113,7 +113,6 @@ function Review({ id }: { id: string }) {
   const settled = fields.length - pending;
   const progress = fields.length ? settled / fields.length : 0;
 
-  useEffect(() => setImageReady(false), [activePage]);
 
   async function save(field: ExtractedFieldData) {
     const value = draft[field.id] ?? field.corrected_value ?? field.value_text ?? "";
@@ -169,11 +168,6 @@ function Review({ id }: { id: string }) {
     );
   }
 
-  const boxTone = showingCitation
-    ? "border-[var(--indigo)] bg-[color-mix(in_oklab,var(--indigo)_14%,transparent)]"
-    : activeField?.needs_review
-      ? "border-atencion-tinta bg-resaltador/30"
-      : "border-primary bg-primary/12";
   const boxLabel = showingCitation
     ? "Cita"
     : activeField
@@ -222,68 +216,21 @@ function Review({ id }: { id: string }) {
 
       <div className="mt-6 grid gap-6 lg:grid-cols-[1.15fr_1fr]">
         <section aria-label="Página original">
-          <figure className="lg:sticky lg:top-20">
-            <div className="relative overflow-hidden rounded-2xl border bg-card p-2 shadow-[0_30px_70px_-45px_color-mix(in_oklab,var(--primary)_60%,transparent)]">
-              {/* La caja mide exactamente lo que la imagen: asi los porcentajes del
-                  recuadro siguen cayendo en su sitio aunque la imagen se achique
-                  para caber en la pantalla. */}
-              <div className="relative mx-auto w-fit overflow-hidden rounded-xl bg-muted">
-                {!imageReady && <Skeleton className="absolute inset-0 min-h-96 min-w-72 rounded-none" />}
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  key={activePage}
-                  src={api.pageImageUrl(id, activePage)}
-                  alt={`Página ${activePage} de ${document?.filename ?? "la factura"}`}
-                  onLoad={() => setImageReady(true)}
-                  className={cn(
-                    "block h-auto max-h-[calc(100dvh-12rem)] w-auto max-w-full transition-opacity duration-500",
-                    imageReady ? "opacity-100" : "opacity-0",
-                  )}
-                />
-                <AnimatePresence>
-                  {highlight && imageReady && (
-                    // Los bbox vienen normalizados 0-1: como porcentajes de CSS
-                    // el recuadro escala con la imagen. Un solo recuadro que se
-                    // mueve, no uno por campo: el desplazamiento dice "de aqui
-                    // a aqui", y eso se lee mejor que un parpadeo.
-                    <motion.div
-                      key="box"
-                      initial={still ? false : { opacity: 0, scale: 1.15 }}
-                      animate={{
-                        opacity: 1,
-                        scale: 1,
-                        left: `${highlight.x * 100}%`,
-                        top: `${highlight.y * 100}%`,
-                        width: `${highlight.w * 100}%`,
-                        height: `${highlight.h * 100}%`,
-                      }}
-                      exit={still ? undefined : { opacity: 0 }}
-                      transition={
-                        still ? { duration: 0 } : { type: "spring", stiffness: 260, damping: 28, mass: 0.8 }
-                      }
-                      className={cn(
-                        "pointer-events-none absolute rounded-[4px] border-2 shadow-[0_0_0_4px_color-mix(in_oklab,var(--background)_35%,transparent)]",
-                        boxTone,
-                      )}
-                    >
-                      <span
-                        className={cn(
-                          "absolute -top-6 left-0 rounded-md px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap shadow-sm",
-                          showingCitation
-                            ? "bg-[var(--indigo)] text-white"
-                            : activeField?.needs_review
-                              ? "bg-resaltador text-[#3a2a00]"
-                              : "bg-primary text-primary-foreground",
-                        )}
-                      >
-                        {boxLabel}
-                      </span>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </div>
-            </div>
-            <figcaption className="mt-3 flex items-center justify-between gap-3 text-sm text-muted-foreground">
+          <div className="lg:sticky lg:top-20">
+          <PageViewer
+            src={api.pageImageUrl(id, activePage)}
+            alt={`Página ${activePage} de ${document?.filename ?? "la factura"}`}
+            highlight={highlight}
+            tone={showingCitation ? "cite" : activeField?.needs_review ? "flag" : "ok"}
+            label={boxLabel}
+            value={
+              showingCitation || !activeField
+                ? null
+                : (draft[activeField.id] ?? activeField.corrected_value ?? activeField.value_text)
+            }
+            confidence={showingCitation || !activeField?.value_text ? null : activeField.confidence}
+          />
+          <figcaption className="mt-3 flex items-center justify-between gap-3 text-sm text-muted-foreground">
               <span className="inline-flex items-center gap-1.5">
                 {showingCitation ? (
                   <>
@@ -313,8 +260,8 @@ function Review({ id }: { id: string }) {
                   {activePage} / {pages.length}
                 </span>
               )}
-            </figcaption>
-          </figure>
+          </figcaption>
+          </div>
         </section>
 
         <section aria-label="Campos extraídos">

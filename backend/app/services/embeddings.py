@@ -24,10 +24,11 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from collections import OrderedDict
+from collections import OrderedDict, deque
 
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
+from app.core import progress
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
@@ -44,27 +45,36 @@ E5_PASSAGE_PREFIX = "passage: "
 _local_model = None
 _lock = threading.Lock()
 
-# Espaciado entre llamadas a la API. La capa gratuita de Voyage permite 3
-# peticiones por minuto: con doce documentos compitiendo, el backoff
-# exponencial choca y reintenta a ciegas hasta agotarse. Serializar las
-# llamadas a un ritmo sostenible convierte un fallo en una espera.
+# Cupo de llamadas a la API por minuto. Sin tarjeta, Voyage permite 3: con
+# doce documentos compitiendo, el backoff exponencial choca y reintenta a
+# ciegas hasta agotarse. Contar las llamadas convierte un fallo en una espera.
+#
+# Ventana deslizante y no espaciado fijo: con un intervalo de 21 s, una
+# pregunta al chat esperaba 21 s solo porque otra habia llegado justo antes,
+# aunque el minuto tuviera cupo de sobra. Asi, las primeras tres pasan sin
+# esperar y solo la cuarta espera a que se libere un lugar.
 _pace_lock = threading.Lock()
-_last_call_at = 0.0
+_recent_calls: deque[float] = deque()
+WINDOW_SECONDS = 60.0
 
 
 def _wait_for_turn() -> None:
-    """Bloquea hasta que haya pasado el intervalo minimo desde la ultima llamada."""
-    global _last_call_at
-    interval = settings.voyage_min_interval_seconds
-    if interval <= 0:
+    """Bloquea hasta que haya cupo en la ventana del ultimo minuto."""
+    limit = settings.voyage_requests_per_minute
+    if limit <= 0:
         return
     with _pace_lock:
-        elapsed = time.monotonic() - _last_call_at
-        if elapsed < interval:
-            wait = interval - elapsed
-            logger.debug("Esperando %.1fs por el limite de la API", wait)
+        now = time.monotonic()
+        while _recent_calls and now - _recent_calls[0] >= WINDOW_SECONDS:
+            _recent_calls.popleft()
+        if len(_recent_calls) >= limit:
+            wait = WINDOW_SECONDS - (now - _recent_calls[0]) + 0.05
+            logger.info("Esperando %.1fs por el limite de la API de embeddings", wait)
+            # Quien escucha (el chat) lo muestra en vez de quedarse callado.
+            progress.report("waiting", seconds=round(wait, 1))
             time.sleep(wait)
-        _last_call_at = time.monotonic()
+            _recent_calls.popleft()
+        _recent_calls.append(time.monotonic())
 
 
 # Cache de vectores de consulta. Sin tarjeta, Voyage limita a 3 peticiones por

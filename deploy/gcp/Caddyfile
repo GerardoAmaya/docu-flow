@@ -1,4 +1,17 @@
 {$DOMAIN} {
-	encode gzip
-	reverse_proxy api:8000
+	# Comprimir solo lo que no es streaming: gzip acumula bytes antes de
+	# soltarlos, y las etapas del chat (application/x-ndjson) llegarian
+	# todas juntas al final.
+	encode {
+		gzip
+		match {
+			header Content-Type text/*
+			header Content-Type application/json*
+			header Content-Type application/javascript*
+			header Content-Type image/svg+xml*
+		}
+	}
+	reverse_proxy api:8000 {
+		flush_interval -1
+	}
 }

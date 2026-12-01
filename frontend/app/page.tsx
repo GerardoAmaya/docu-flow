@@ -9,7 +9,11 @@
  */
 import {
   ArrowUpRight,
+  ChevronLeft,
+  ChevronRight,
   FileUp,
+  Search,
+  X,
   Lock,
   Receipt,
   ScanSearch,
@@ -31,6 +35,7 @@ import {
   ago,
 } from "@/components/docs/Status";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
@@ -47,6 +52,9 @@ import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
 type Filter = "all" | "review" | "done" | "working" | "failed";
+
+// Ocho por pagina: cabe sin scroll en una laptop junto con las cifras.
+const PAGE_SIZE = 8;
 
 const FILTERS: { value: Filter; label: string; match: (d: DocumentSummary) => boolean }[] = [
   { value: "all", label: "Todas", match: () => true },
@@ -67,6 +75,8 @@ export default function HomePage() {
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [filter, setFilter] = useState<Filter>("all");
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState(1);
 
   const refresh = useCallback(async () => {
     try {
@@ -140,10 +150,21 @@ export default function HomePage() {
   }
 
   const pendingFields = queue.reduce((n, item) => n + item.pending_fields, 0);
-  const visible = useMemo(
-    () => documents.filter(FILTERS.find((f) => f.value === filter)!.match),
-    [documents, filter],
-  );
+  // El buscador ignora mayusculas y acentos: "factura" encuentra "Factura_ñ".
+  const normalize = (v: string) =>
+    v.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const matching = useMemo(() => {
+    const q = normalize(query.trim());
+    const byStatus = FILTERS.find((f) => f.value === filter)!.match;
+    return documents.filter((d) => byStatus(d) && (!q || normalize(d.filename).includes(q)));
+  }, [documents, filter, query]);
+  const pageCount = Math.max(1, Math.ceil(matching.length / PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount);
+  const visible = matching.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+
+  // Cambiar el filtro o la busqueda vuelve a la primera pagina: quedarse en
+  // la 3 de un resultado que ahora tiene una sola pagina muestra la nada.
+  useEffect(() => setPage(1), [filter, query]);
   const firstName = profile?.display_name?.split(" ")[0];
 
   return (
@@ -243,6 +264,7 @@ export default function HomePage() {
           <h2 id="todas" className="text-lg font-semibold tracking-tight">
             Todos los documentos
           </h2>
+          <div className="flex w-full flex-col-reverse gap-2 sm:w-auto sm:flex-row sm:items-center">
           <div role="tablist" aria-label="Filtrar documentos" className="flex flex-wrap gap-1">
             {FILTERS.map((f) => {
               const count = documents.filter(f.match).length;
@@ -273,6 +295,31 @@ export default function HomePage() {
                 </button>
               );
             })}
+          </div>
+          <div className="relative sm:w-56">
+            <Search
+              aria-hidden
+              className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+            />
+            <Input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Buscar por nombre"
+              aria-label="Buscar documentos por nombre de archivo"
+              className="h-8 bg-card/70 pr-8 pl-8 text-sm [&::-webkit-search-cancel-button]:hidden"
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => setQuery("")}
+                aria-label="Limpiar búsqueda"
+                className="absolute top-1/2 right-2 grid size-5 -translate-y-1/2 place-items-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <X className="size-3.5" />
+              </button>
+            )}
+          </div>
           </div>
         </div>
 
@@ -340,9 +387,103 @@ export default function HomePage() {
               </AnimatePresence>
             </motion.ul>
           )}
+
+          {!loading && documents.length > 0 && matching.length === 0 && (
+            <div className="flex flex-col items-center gap-2 px-6 py-12 text-center">
+              <span className="flotar grid size-11 place-items-center rounded-2xl bg-primary/10 text-primary">
+                <Search className="size-5" aria-hidden />
+              </span>
+              <p className="font-medium">Ningún documento coincide</p>
+              <p className="text-sm text-muted-foreground">
+                Prueba con otra parte del nombre o cambia el filtro.
+              </p>
+            </div>
+          )}
+
+          {matching.length > PAGE_SIZE && (
+            <Pagination
+              page={currentPage}
+              pageCount={pageCount}
+              total={matching.length}
+              onPage={setPage}
+            />
+          )}
         </div>
       </section>
     </main>
+  );
+}
+
+function Pagination({
+  page,
+  pageCount,
+  total,
+  onPage,
+}: {
+  page: number;
+  pageCount: number;
+  total: number;
+  onPage: (p: number) => void;
+}) {
+  const still = useReducedMotion();
+  const from = (page - 1) * PAGE_SIZE + 1;
+  const to = Math.min(page * PAGE_SIZE, total);
+  return (
+    <nav
+      aria-label="Paginación"
+      className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3"
+    >
+      <p className="figure text-xs text-muted-foreground">
+        {from}–{to} de {total}
+      </p>
+      <div className="flex items-center gap-1">
+        <Button
+          variant="ghost"
+          size="icon"
+          className="size-8"
+          onClick={() => onPage(page - 1)}
+          disabled={page <= 1}
+          aria-label="Página anterior"
+        >
+          <ChevronLeft className="size-4" />
+        </Button>
+        {Array.from({ length: pageCount }, (_, i) => i + 1).map((n) => {
+          const active = n === page;
+          return (
+            <button
+              key={n}
+              type="button"
+              onClick={() => onPage(n)}
+              aria-label={`Página ${n}`}
+              aria-current={active ? "page" : undefined}
+              className={cn(
+                "figure relative grid size-8 place-items-center rounded-lg text-sm transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                active ? "text-primary-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+              )}
+            >
+              {active && (
+                <motion.span
+                  layoutId="doc-page"
+                  transition={still ? { duration: 0 } : { type: "spring", stiffness: 500, damping: 35 }}
+                  className="absolute inset-0 rounded-lg bg-primary"
+                />
+              )}
+              <span className="relative">{n}</span>
+            </button>
+          );
+        })}
+        <Button
+          variant="ghost"
+          size="icon"
+          className="size-8"
+          onClick={() => onPage(page + 1)}
+          disabled={page >= pageCount}
+          aria-label="Página siguiente"
+        >
+          <ChevronRight className="size-4" />
+        </Button>
+      </div>
+    </nav>
   );
 }
 

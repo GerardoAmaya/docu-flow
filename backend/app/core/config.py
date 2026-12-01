@@ -73,9 +73,9 @@ class Settings(BaseSettings):
     embedding_provider: str = "voyage"
     voyage_api_key: str | None = None
     voyage_model: str = "voyage-4-lite"
-    # Segundos minimos entre llamadas a Voyage. La capa gratuita permite 3 por
-    # minuto, asi que 21 deja margen. Poner 0 para desactivar el espaciado.
-    voyage_min_interval_seconds: float = 21.0
+    # Llamadas a Voyage por minuto, por proceso. Sin metodo de pago Voyage
+    # permite 3; con tarjeta el limite sube y se puede poner 0 (sin tope).
+    voyage_requests_per_minute: int = 3
     embedding_dim: int = 1024
 
     # Cuantas consultas distintas se recuerdan por proceso. Cada vector de

@@ -312,3 +312,72 @@ def test_overview_reporta_el_cupo_del_demo(admin_client):
     data = admin_client.get("/admin/overview").json()
     assert data["demo"]["chat_limit_per_day"] == settings.demo_chat_global_per_day
     assert "month_cost_usd" in data
+
+
+# --- Chat por etapas ---
+
+
+def test_chat_stream_emite_etapas_y_resultado(client, monkeypatch):
+    import json as _json
+
+    from app.core import progress as _progress
+
+    def answer(db, question, **kwargs):
+        _progress.report("searching")
+        _progress.report("answering", excerpts=3)
+        return RAGAnswer(
+            question=question,
+            answer="ok",
+            citations=[],
+            sufficient_context=True,
+            retrieved=3,
+            discarded_citations=0,
+        )
+
+    monkeypatch.setattr(chat_api, "answer_question", answer)
+    client.post("/auth/demo")
+    response = client.post("/chat/stream", json={"question": "hola"})
+    assert response.status_code == 200
+    events = [_json.loads(line) for line in response.text.splitlines() if line]
+    stages = [e["stage"] for e in events if e["type"] == "stage"]
+    assert stages == ["started", "searching", "answering"]
+    assert events[-1]["type"] == "result"
+    assert events[-1]["data"]["answer"] == "ok"
+    assert events[-1]["data"]["quota_remaining"] == settings.demo_chat_per_visitor_per_day - 1
+
+
+def test_chat_stream_respeta_el_tope_antes_de_transmitir(client, fake_rag, monkeypatch):
+    monkeypatch.setattr(settings, "demo_chat_per_visitor_per_day", 1)
+    client.post("/auth/demo")
+    assert client.post("/chat/stream", json={"question": "uno"}).status_code == 200
+    assert client.post("/chat/stream", json={"question": "dos"}).status_code == 429
+
+
+def test_cupo_de_voyage_solo_espera_cuando_se_llena(monkeypatch):
+    from app.core import progress as _progress
+    from app.services import embeddings
+
+    clock = {"t": 1000.0}
+    sleeps: list[float] = []
+    seen: list[str] = []
+    monkeypatch.setattr(settings, "voyage_requests_per_minute", 2)
+    monkeypatch.setattr(embeddings.time, "monotonic", lambda: clock["t"])
+    monkeypatch.setattr(
+        embeddings.time,
+        "sleep",
+        lambda s: (sleeps.append(s), clock.__setitem__("t", clock["t"] + s)),
+    )
+    embeddings._recent_calls.clear()
+    token = _progress.listen(lambda stage, data: seen.append(stage))
+    try:
+        embeddings._wait_for_turn()
+        clock["t"] += 1
+        embeddings._wait_for_turn()
+        assert sleeps == []  # dos llamadas seguidas caben en el minuto
+        clock["t"] += 1
+        embeddings._wait_for_turn()  # la tercera espera a que salga la primera
+        assert len(sleeps) == 1 and 57 < sleeps[0] < 59
+        assert seen == ["waiting"]
+    finally:
+        _progress._listener.reset(token)
+        embeddings._recent_calls.clear()

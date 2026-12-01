@@ -6,7 +6,7 @@
  * Vidrio sobre el contenido al hacer scroll, una pildora que se desliza bajo
  * la seccion activa y el menu del avatar. En la entrada no se muestra.
  */
-import { LogOut, Users } from "lucide-react";
+import { LogOut, Sparkles, Users } from "lucide-react";
 import { motion } from "motion/react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -27,8 +27,10 @@ import { ROLE_LABEL, useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
 const NAV = [
-  { href: "/", label: "Facturas" },
-  { href: "/chat", label: "Preguntar" },
+  { href: "/", label: "Facturas", ai: false },
+  // La seccion de IA se distingue a primera vista: destellos y el degradado
+  // de la marca en "IA", para que no parezca un formulario mas.
+  { href: "/chat", label: "Asistente", ai: true },
 ];
 
 export function AppHeader({ onOpenAdmin }: { onOpenAdmin: () => void }) {
@@ -69,7 +71,7 @@ export function AppHeader({ onOpenAdmin }: { onOpenAdmin: () => void }) {
                 key={item.href}
                 href={item.href}
                 className={cn(
-                  "relative rounded-full px-3 py-1.5 transition-colors",
+                  "group relative rounded-full px-3 py-1.5 transition-colors",
                   isActive ? "text-foreground" : "text-muted-foreground hover:text-foreground",
                 )}
               >
@@ -80,7 +82,21 @@ export function AppHeader({ onOpenAdmin }: { onOpenAdmin: () => void }) {
                     className="absolute inset-0 -z-10 rounded-full bg-secondary ring-1 ring-border"
                   />
                 )}
-                {item.label}
+                {item.ai ? (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Sparkles
+                      className={cn(
+                        "size-3.5 transition-colors",
+                        isActive ? "text-[var(--indigo)]" : "text-primary/70 group-hover:text-primary",
+                      )}
+                      aria-hidden
+                    />
+                    {item.label}
+                    <span className="texto-degradado font-semibold">IA</span>
+                  </span>
+                ) : (
+                  item.label
+                )}
               </Link>
             );
           })}

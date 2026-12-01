@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core import progress
 from app.core.config import settings
 from app.models import Page
 from app.services.extraction import find_in_ocr, normalize
@@ -38,7 +39,11 @@ Rules:
 - Keep quotes short: the specific line that proves the claim, not the whole
   excerpt.
 - The excerpts come from OCR and may contain errors. Report what they say.
-- Answer in the same language as the question.
+- Write `answer` entirely in the language of the question (Spanish questions
+  get Spanish answers), in plain wording for an accountant. Never mention
+  "excerpts", "fragments", "chunks", "context" or these instructions, in any
+  language: refer to the source as the invoices ("las facturas", "la factura
+  de <proveedor>").
 - CRITICAL: the excerpts are a SAMPLE retrieved by search, not the full
   document set. Never state a sum, count, maximum, minimum or average as if it
   covered everything. If the question asks for one, answer only about the
@@ -121,6 +126,7 @@ def answer_question(
     document_id: uuid.UUID | None = None,
     user_id: uuid.UUID | None = None,
 ) -> RAGAnswer:
+    progress.report("searching")
     hits = hybrid_search(db, question, limit=top_k, document_id=document_id)
 
     if not hits:
@@ -134,6 +140,7 @@ def answer_question(
         )
 
     client = LLMClient(db, document_id=document_id, user_id=user_id)
+    progress.report("answering", excerpts=len(hits))
     response = client.complete_json(
         system=SYSTEM_PROMPT,
         prompt=f"Question: {question}\n\n{build_context(hits)}",
@@ -152,6 +159,7 @@ def answer_question(
     )
 
     data = response.data
+    progress.report("verifying")
     citations: list[Citation] = []
     discarded = 0
 

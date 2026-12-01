@@ -257,6 +257,11 @@ export interface Citation {
   bbox: BBox | null;
 }
 
+export type ChatStage =
+  | { type: "stage"; stage: "started" | "searching" | "verifying" }
+  | { type: "stage"; stage: "waiting"; seconds: number }
+  | { type: "stage"; stage: "answering"; excerpts: number };
+
 export interface ChatAnswer {
   question: string;
   answer: string;
@@ -280,6 +285,43 @@ export const extraApi = {
       method: "POST",
       body: JSON.stringify({ question }),
     }),
+
+  /**
+   * La misma pregunta, recibiendo las etapas mientras ocurren (NDJSON).
+   * Si algun proxy acumula el stream, las etapas llegan juntas al final y la
+   * respuesta igual llega: el progreso es un extra, no una dependencia.
+   */
+  askStream: async (question: string, onStage: (stage: ChatStage) => void): Promise<ChatAnswer> => {
+    const response = await fetch(`${API_URL}/chat/stream`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question }),
+      credentials: "same-origin",
+      cache: "no-store",
+    });
+    handleUnauthorized(response);
+    if (!response.ok || !response.body) throw await errorFrom(response);
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let newline: number;
+      while ((newline = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0, newline).trim();
+        buffer = buffer.slice(newline + 1);
+        if (!line) continue;
+        const event = JSON.parse(line);
+        if (event.type === "stage") onStage(event as ChatStage);
+        else if (event.type === "result") return event.data as ChatAnswer;
+        else if (event.type === "error") throw new ApiError(500, event.message);
+      }
+    }
+    throw new ApiError(500, "La respuesta se cortó antes de terminar.");
+  },
 };
 
 /** Formatea montos como dinero, con el signo pegado al numero. */
