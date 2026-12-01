@@ -176,6 +176,9 @@ class ChatResponse(BaseModel):
     is_aggregate_question: bool = False
     covers_full_corpus: bool = False
     citations: list[CitationOut]
+    # Preguntas que le quedan hoy a esta sesion. La interfaz lo muestra para
+    # que el tope no llegue por sorpresa.
+    quota_remaining: int | None = None
 
 
 class VendorTotal(BaseModel):

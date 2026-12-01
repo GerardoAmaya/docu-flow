@@ -2,9 +2,12 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { Lock } from "lucide-react";
+
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useSession } from "@/lib/session";
 import {
   API_URL,
-  authHeaders,
   handleUnauthorized,
   AggregateSummary,
   DocumentSummary,
@@ -27,6 +30,7 @@ const STATUS_LABEL: Record<string, string> = {
 const IN_PROGRESS = new Set(["pending", "ocr_running", "extracting", "embedding"]);
 
 export default function HomePage() {
+  const { can } = useSession();
   const [documents, setDocuments] = useState<DocumentSummary[]>([]);
   const [queue, setQueue] = useState<ReviewQueueItem[]>([]);
   const [summary, setSummary] = useState<AggregateSummary | null>(null);
@@ -75,7 +79,7 @@ export default function HomePage() {
       const response = await fetch(`${API_URL}/documents`, {
         method: "POST",
         body,
-        headers: authHeaders(),
+        credentials: "same-origin",
       });
       handleUnauthorized(response);
       if (!response.ok) throw new Error(await response.text());
@@ -127,20 +131,37 @@ export default function HomePage() {
       <section className="mt-10">
         <div className="flex flex-wrap items-baseline justify-between gap-3">
           <h2 className="text-lg font-semibold">Todos los documentos</h2>
-          <label className="cursor-pointer border border-rule-strong px-3 py-1.5 text-sm transition-colors hover:bg-paper-sunk">
-            <input
-              type="file"
-              accept=".pdf,.jpg,.jpeg,.png,.tiff"
-              className="sr-only"
-              disabled={uploading}
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) upload(file);
-                e.target.value = "";
-              }}
-            />
-            {uploading ? "Subiendo…" : "Subir un documento"}
-          </label>
+          {can("upload") ? (
+            <label className="cursor-pointer rounded-lg border border-rule-strong px-3 py-1.5 text-sm transition-colors hover:bg-paper-sunk active:scale-[0.98]">
+              <input
+                type="file"
+                accept=".pdf,.jpg,.jpeg,.png,.tiff"
+                className="sr-only"
+                disabled={uploading}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) upload(file);
+                  e.target.value = "";
+                }}
+              />
+              {uploading ? "Subiendo…" : "Subir un documento"}
+            </label>
+          ) : (
+            // El demo ve el boton pero no puede usarlo, y se le dice por que:
+            // subir gasta tokens y mezclaria archivos ajenos en la demo publica.
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span
+                  tabIndex={0}
+                  className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-lg border border-dashed border-rule-strong px-3 py-1.5 text-sm text-ink-muted"
+                >
+                  <Lock className="size-3.5" aria-hidden />
+                  Subir un documento
+                </span>
+              </TooltipTrigger>
+              <TooltipContent>Disponible con una cuenta completa. En el demo solo se explora.</TooltipContent>
+            </Tooltip>
+          )}
         </div>
 
         {error && (

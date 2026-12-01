@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { ChatAnswer, extraApi } from "@/lib/api";
+import { ApiError, ChatAnswer, extraApi } from "@/lib/api";
+import { useSession } from "@/lib/session";
 
 const EXAMPLES = [
   "¿Qué le compré a Distribuidora Cuscatlán?",
@@ -20,10 +21,13 @@ export default function ChatPage() {
   const [question, setQuestion] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
   const [asking, setAsking] = useState(false);
+  const { profile, isDemo, setProfile } = useSession();
+  const remaining = profile?.chat_quota.remaining ?? null;
+  const exhausted = remaining !== null && remaining <= 0;
 
   async function ask(text: string) {
     const trimmed = text.trim();
-    if (!trimmed || asking) return;
+    if (!trimmed || asking || exhausted) return;
 
     setQuestion("");
     setAsking(true);
@@ -34,8 +38,17 @@ export default function ChatPage() {
       setTurns((prev) =>
         prev.map((t, i) => (i === prev.length - 1 ? { ...t, answer } : t)),
       );
+      if (profile && answer.quota_remaining !== null) {
+        setProfile({
+          ...profile,
+          chat_quota: { ...profile.chat_quota, remaining: answer.quota_remaining },
+        });
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
+      if (err instanceof ApiError && err.status === 429 && profile) {
+        setProfile({ ...profile, chat_quota: { ...profile.chat_quota, remaining: 0 } });
+      }
       setTurns((prev) =>
         prev.map((t, i) => (i === prev.length - 1 ? { ...t, error: message } : t)),
       );
@@ -51,6 +64,24 @@ export default function ChatPage() {
         Cada afirmación viene con la cita del documento de donde salió. Hacé clic en
         una cita para ver el renglón resaltado sobre la página original.
       </p>
+
+      {profile && remaining !== null && (
+        <p
+          className={
+            "mt-4 inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-medium " +
+            (exhausted ? "bg-flag-wash text-flag" : "bg-paper-sunk text-ink-soft")
+          }
+        >
+          <span className="figure">{remaining}</span>
+          {exhausted
+            ? isDemo
+              ? "preguntas: llegaste al límite del demo por hoy"
+              : "preguntas: llegaste al límite de hoy"
+            : remaining === 1
+              ? "pregunta disponible hoy"
+              : "preguntas disponibles hoy"}
+        </p>
+      )}
 
       {turns.length === 0 && (
         <ul className="mt-6 flex flex-wrap gap-2">
@@ -99,7 +130,7 @@ export default function ChatPage() {
         <button
           type="button"
           onClick={() => ask(question)}
-          disabled={asking || !question.trim()}
+          disabled={asking || !question.trim() || exhausted}
           className="shrink-0 bg-ink px-5 py-2.5 text-paper transition-opacity disabled:opacity-40"
         >
           {asking ? "Buscando" : "Preguntar"}

@@ -1,38 +1,185 @@
 @import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
 
-@theme {
-  /* Papel de oficina frio y neutro. No crema: el ambar de los campos
-     marcados tiene que destacar sin competir con el fondo. */
-  --color-paper: #fbfbf9;
-  --color-paper-sunk: #f2f2ef;
-  --color-rule: #dde1e6;
-  --color-rule-strong: #c3cad2;
+@custom-variant dark (&:is(.dark *));
 
-  --color-ink: #16202b;
-  --color-ink-soft: #4a5a6b;
-  --color-ink-muted: #7b8794;
+/*
+ * Tinta y resaltador.
+ *
+ * La paleta sale de como se revisa una factura a mano: papel, tinta de sello
+ * y un marcatextos amarillo sobre el dato dudoso. El cobalto es la accion y
+ * el foco; el amarillo es lo que el sistema senala para que lo mire una
+ * persona, y no se gasta en nada mas.
+ *
+ * shadcn pone el comportamiento y la accesibilidad; el aspecto es propio.
+ */
+:root {
+  --papel: #f7f6f2;
+  --tinta: #141a2e;
+  --cobalto: #2b4bd8;
+  --resaltador: #f5c84b;
+  --verificado: #1f8a5c;
+  --rojo: #b93a32;
 
-  /* Los dos colores de estado cargan significado y no se usan para nada mas:
-     ambar es "necesita ojo humano", verde es "verificado". */
-  --color-flag: #b8730a;
-  --color-flag-wash: #fdf3e2;
-  --color-verified: #0f6b5c;
-  --color-verified-wash: #e8f4f1;
+  --radius: 0.625rem;
 
-  --color-link: #2a5c8a;
+  --background: var(--papel);
+  --foreground: var(--tinta);
+  --card: #fdfcf9;
+  --card-foreground: var(--tinta);
+  --popover: #ffffff;
+  --popover-foreground: var(--tinta);
 
-  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  --primary: var(--cobalto);
+  --primary-foreground: #f5f7ff;
+  --secondary: #ecebe5;
+  --secondary-foreground: var(--tinta);
+  --muted: #efeee8;
+  --muted-foreground: #5d6478;
+  --accent: #ecebe5;
+  --accent-foreground: var(--tinta);
+  --destructive: var(--rojo);
+  --destructive-foreground: #fbf3f2;
+
+  --border: color-mix(in oklab, var(--tinta) 11%, transparent);
+  --input: color-mix(in oklab, var(--tinta) 16%, transparent);
+  --ring: var(--cobalto);
+
+  /* Senales del dominio. El amarillo puro no se lee como texto sobre papel:
+     para letras se usa su version tostada, el resaltador queda para fondos. */
+  --atencion: var(--resaltador);
+  --atencion-tinta: #8a6200;
+  --atencion-lavado: color-mix(in oklab, var(--resaltador) 26%, var(--papel));
+  --verificado-lavado: color-mix(in oklab, var(--verificado) 12%, var(--papel));
+  --texto-suave: #3b4258;
+
+  --aurora-opacidad: 0.4;
+  --halo: color-mix(in oklab, var(--cobalto) 16%, transparent);
+  /* Segundo tono solo para degradados: un indigo que hace brillar al
+     cobalto sin ensuciarlo. El amarillo no se lee como letra. */
+  --indigo: #6a4cf0;
 }
 
-html {
-  background: var(--color-paper);
-  color: var(--color-ink);
+/* No es el claro invertido: los acentos se aclaran para sostener el
+   contraste. La tinta de dia es el papel de noche. */
+.dark {
+  --background: #0b0e18;
+  --foreground: #e7e9f2;
+  --card: #111526;
+  --card-foreground: #e7e9f2;
+  --popover: #141a2c;
+  --popover-foreground: #e7e9f2;
+
+  --primary: #7d93ff;
+  --primary-foreground: #0b0e18;
+  --secondary: #1a2034;
+  --secondary-foreground: #e7e9f2;
+  --muted: #161b2d;
+  --muted-foreground: #9aa1b8;
+  --accent: #1a2034;
+  --accent-foreground: #e7e9f2;
+  --destructive: #e2665c;
+  --destructive-foreground: #160b0a;
+
+  --border: color-mix(in oklab, #e7e9f2 12%, transparent);
+  --input: color-mix(in oklab, #e7e9f2 18%, transparent);
+  --ring: #7d93ff;
+
+  --resaltador: #f7cf5c;
+  --verificado: #3fbf86;
+  --atencion-tinta: #f7cf5c;
+  --atencion-lavado: color-mix(in oklab, #f7cf5c 14%, #0b0e18);
+  --verificado-lavado: color-mix(in oklab, #3fbf86 12%, #0b0e18);
+  --texto-suave: #c3c8da;
+
+  --aurora-opacidad: 0.28;
+  --halo: color-mix(in oklab, #7d93ff 18%, transparent);
+  --indigo: #b29cff;
 }
 
-body {
-  font-family: var(--font-sans);
-  -webkit-font-smoothing: antialiased;
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --color-resaltador: var(--resaltador);
+  --color-atencion: var(--atencion);
+  --color-atencion-tinta: var(--atencion-tinta);
+  --color-atencion-lavado: var(--atencion-lavado);
+  --color-verificado: var(--verificado);
+  --color-verificado-lavado: var(--verificado-lavado);
+
+  /* Nombres que usaban las pantallas antes del rediseno, apuntando a la
+     paleta nueva. Asi cada pantalla cambia de piel sin reescribirla de golpe. */
+  --color-paper: var(--background);
+  --color-paper-sunk: var(--muted);
+  --color-rule: var(--border);
+  --color-rule-strong: var(--input);
+  --color-ink: var(--foreground);
+  --color-ink-soft: var(--texto-suave);
+  --color-ink-muted: var(--muted-foreground);
+  --color-flag: var(--atencion-tinta);
+  --color-flag-wash: var(--atencion-lavado);
+  --color-verified: var(--verificado);
+  --color-verified-wash: var(--verificado-lavado);
+  --color-link: var(--primary);
+
+  /* Nombres literales: `@theme inline` resuelve al analizar el CSS, y una
+     referencia a la propia variable se quedaria en nada. */
+  --font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, "SF Mono", monospace;
+
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+
+  --animate-shiny-text: shiny-text 8s infinite;
+  @keyframes shiny-text {
+    0%,
+    90%,
+    100% {
+      background-position: calc(-100% - var(--shiny-width)) 0;
+    }
+    30%,
+    60% {
+      background-position: calc(100% + var(--shiny-width)) 0;
+    }
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    background: var(--background);
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    font-feature-settings: "ss01";
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
 }
 
 /* Cifras, NIT y numeros de factura alineados por digito. En una tabla
@@ -44,15 +191,249 @@ body {
   letter-spacing: -0.01em;
 }
 
-:focus-visible {
-  outline: 2px solid var(--color-link);
-  outline-offset: 2px;
-  border-radius: 2px;
+::selection {
+  background: color-mix(in oklab, var(--resaltador) 55%, transparent);
+  color: var(--foreground);
 }
 
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklab, var(--foreground) 22%, transparent) transparent;
+}
+
+/* --- Fondos con profundidad, sin ruido --- */
+
+/* Renglones de libro contable: una cuadricula que se apaga hacia los bordes. */
+.renglones {
+  background-image:
+    linear-gradient(color-mix(in oklab, var(--foreground) 5%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in oklab, var(--foreground) 5%, transparent) 1px, transparent 1px);
+  background-size: 44px 44px;
+}
+
+.trama-puntos {
+  background-image: radial-gradient(
+    color-mix(in oklab, var(--foreground) 16%, transparent) 1px,
+    transparent 1.2px
+  );
+  background-size: 18px 18px;
+}
+
+.aurora {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.aurora-mancha {
+  position: absolute;
+  aspect-ratio: 1;
+  border-radius: 9999px;
+  filter: blur(80px);
+  opacity: var(--aurora-opacidad);
+  will-change: transform;
+  animation: aurora-deriva 26s ease-in-out infinite alternate;
+}
+.aurora-cobalto {
+  width: 55%;
+  left: -12%;
+  top: -22%;
+  background: radial-gradient(circle, var(--primary), transparent 68%);
+}
+.aurora-resaltador {
+  width: 38%;
+  right: -8%;
+  top: 12%;
+  background: radial-gradient(circle, var(--resaltador), transparent 68%);
+  animation-duration: 21s;
+  animation-delay: -7s;
+}
+.aurora-mezcla {
+  width: 44%;
+  left: 28%;
+  bottom: -28%;
+  background: radial-gradient(
+    circle,
+    color-mix(in oklab, var(--primary) 65%, var(--resaltador)),
+    transparent 68%
+  );
+  animation-duration: 30s;
+  animation-delay: -13s;
+}
+@keyframes aurora-deriva {
+  0% {
+    transform: translate(0, 0) scale(1);
+  }
+  50% {
+    transform: translate(12%, 9%) scale(1.12);
+  }
+  100% {
+    transform: translate(-8%, 14%) scale(0.94);
+  }
+}
+
+/* --- Texto --- */
+
+/* Degradado lento, solo en la palabra que da sentido al titular. */
+.texto-degradado {
+  background-image: linear-gradient(
+    100deg,
+    var(--primary) 8%,
+    var(--indigo) 48%,
+    color-mix(in oklab, var(--indigo) 60%, var(--primary)) 62%,
+    var(--primary) 92%
+  );
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: texto-degradado 9s ease-in-out infinite alternate;
+}
+@keyframes texto-degradado {
+  from {
+    background-position: 0% 50%;
+  }
+  to {
+    background-position: 100% 50%;
+  }
+}
+
+/* Subrayado de marcatextos que se pinta de izquierda a derecha. */
+.marcatextos {
+  background-image: linear-gradient(
+    transparent 58%,
+    color-mix(in oklab, var(--resaltador) 70%, transparent) 58%,
+    color-mix(in oklab, var(--resaltador) 70%, transparent) 92%,
+    transparent 92%
+  );
+  background-repeat: no-repeat;
+  background-size: 0% 100%;
+  animation: marcatextos 0.9s cubic-bezier(0.16, 1, 0.3, 1) 0.6s forwards;
+}
+@keyframes marcatextos {
+  to {
+    background-size: 100% 100%;
+  }
+}
+
+/* --- Efectos de superficie --- */
+
+/* Brillo que cruza el boton principal cada tanto. */
+.destello {
+  position: relative;
+  overflow: hidden;
+}
+.destello::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    110deg,
+    transparent 35%,
+    color-mix(in oklab, #fff 35%, transparent) 50%,
+    transparent 65%
+  );
+  transform: translateX(-120%);
+  animation: destello 5.5s ease-in-out 1.6s infinite;
+  pointer-events: none;
+}
+@keyframes destello {
+  0%,
+  70% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(120%);
+  }
+}
+
+.esqueleto {
+  background-image: linear-gradient(
+    100deg,
+    transparent 30%,
+    color-mix(in oklab, var(--background) 55%, transparent) 50%,
+    transparent 70%
+  );
+  background-size: 220% 100%;
+  background-repeat: no-repeat;
+  animation: esqueleto-brillo 1.4s ease-in-out infinite;
+}
+@keyframes esqueleto-brillo {
+  from {
+    background-position: 130% 0;
+  }
+  to {
+    background-position: -30% 0;
+  }
+}
+
+.flotar {
+  animation: flotar 4s ease-in-out infinite;
+}
+@keyframes flotar {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+/* Entrada de cada pagina: sube y aparece. Corto, para no hacer esperar. */
+.pagina-entra {
+  animation: pagina-entra 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@keyframes pagina-entra {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+/* --- Cambio de tema: un circulo que crece desde el boton --- */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+::view-transition-new(root) {
+  z-index: 1;
+}
+.icono-tema {
+  animation: icono-tema 500ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+@keyframes icono-tema {
+  from {
+    opacity: 0;
+    transform: rotate(-90deg) scale(0.4);
+  }
+  to {
+    opacity: 1;
+    transform: rotate(0) scale(1);
+  }
+}
+
+/* Con movimiento reducido, quieto de verdad: los bucles se apagan y lo que
+   entra aparece en su sitio. */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
+  *,
+  *::before,
+  *::after {
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .aurora-mancha,
+  .texto-degradado,
+  .destello::after,
+  .flotar,
+  .icono-tema {
+    animation: none !important;
+  }
+  .marcatextos {
+    animation: none !important;
+    background-size: 100% 100%;
   }
 }

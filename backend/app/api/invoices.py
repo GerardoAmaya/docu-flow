@@ -10,8 +10,10 @@ from sqlalchemy import func, select
 from sqlalchemy import text as sql_text
 from sqlalchemy.orm import Session
 
+from app.core.auth import require
 from app.core.db import get_db
-from app.models import Document, ExtractedField, Invoice, LLMCall
+from app.core.permissions import Permission
+from app.models import Document, ExtractedField, Invoice, LLMCall, User
 from app.schemas import (
     AggregateSummary,
     CostStats,
@@ -81,6 +83,7 @@ def correct_field(
     field_id: uuid.UUID,
     correction: FieldCorrection,
     db: Session = Depends(get_db),
+    user: User = Depends(require(Permission.correct)),
 ) -> FieldDetail:
     """Guarda la correccion humana y la propaga a la tabla invoices.
 
@@ -94,7 +97,9 @@ def correct_field(
 
     field.corrected_value = correction.corrected_value
     field.reviewed_at = datetime.now(UTC)
-    field.reviewed_by = correction.reviewed_by
+    # Quien corrigio sale de la sesion, no del cuerpo: el cliente podria
+    # firmar la correccion con el nombre de otro.
+    field.reviewed_by = user.email
     field.needs_review = False
 
     # Sin esta propagacion, el usuario corrige y el dato sigue mal en la tabla

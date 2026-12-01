@@ -22,12 +22,33 @@ class Settings(BaseSettings):
     max_upload_mb: int = 25
 
     # --- Autenticacion ---
-    # Contrasena compartida de la demo. Sin ella la API queda abierta: solo
-    # para desarrollo local. Nunca va al repo, solo al .env / al servidor.
-    auth_password: str | None = None
-    # Opcional: secreto para firmar tokens. Si falta, se deriva de la contrasena.
-    auth_secret: str | None = None
-    auth_token_ttl_hours: int = 168
+    # Google dice quien es; la tabla users decide si entra. Sin estas dos
+    # variables la entrada con Google responde 503 (util en tests y local).
+    google_client_id: str | None = None
+    google_client_secret: str | None = None
+    # Tiene que coincidir caracter por caracter con la registrada en Google.
+    # Pasa por el proxy de Vercel, asi la cookie queda en el dominio del front.
+    oauth_redirect_url: str = "http://localhost:3000/api/auth/google/callback"
+    frontend_url: str = "http://localhost:3000"
+    # Firma la cookie de sesion. En produccion es obligatoria.
+    session_secret: str | None = None
+    session_max_age_seconds: int = 12 * 3600
+    # Correos que arrancan como admin (separados por coma). Solo siembran:
+    # nunca pisan el rol de alguien que ya existe ni reactivan a nadie.
+    admin_emails: str = ""
+
+    # --- Usuario demo ---
+    # Cuenta compartida de un clic. Ve todo, corrige en modo simulado y
+    # pregunta al chat con tope; no sube ni reprocesa.
+    demo_email: str = "demo@docuflow.app"
+    demo_enabled: bool = True
+    demo_login_global_per_minute: int = 30
+    demo_chat_per_visitor_per_day: int = 10
+    demo_chat_global_per_day: int = 40
+    # Tope de seguridad para cuentas reales: evita que un bucle vacie el saldo.
+    user_chat_per_day: int = 200
+    # Los topes diarios se reinician a medianoche de aqui, no de UTC.
+    timezone: str = "America/El_Salvador"
 
     # --- LLM ---
     # Cuando es True el pipeline corre completo sin gastar tokens ni necesitar API key.
@@ -75,6 +96,14 @@ class Settings(BaseSettings):
 
     # Un campo extraído por debajo de este umbral entra a la cola de revisión.
     field_review_threshold: float = 0.85
+
+    @property
+    def is_production(self) -> bool:
+        return self.environment == "production"
+
+    @property
+    def admin_email_list(self) -> list[str]:
+        return [e.strip().lower() for e in self.admin_emails.split(",") if e.strip()]
 
     @property
     def cors_origin_list(self) -> list[str]:

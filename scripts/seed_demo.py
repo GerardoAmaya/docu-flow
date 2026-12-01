@@ -32,19 +32,28 @@ ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "fixtures" / "invoices"
 TERMINAL_STATES = {"completed", "needs_review", "failed"}
 
-# Token de sesion; se llena en main() si la API pide contrasena.
+# Sesion: cookie de una cuenta real (DOCUFLOW_SESSION, copiada del navegador
+# tras entrar con Google) o, si no hay, la del demo de un clic.
 AUTH: dict[str, str] = {}
 
 
-def login(api: str, password: str) -> None:
-    request = urllib.request.Request(
-        f"{api}/auth/login",
-        data=json.dumps({"password": password}).encode(),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    with urllib.request.urlopen(request, timeout=30) as response:
-        AUTH["Authorization"] = f"Bearer {json.load(response)['token']}"
+def login(api: str) -> str:
+    """Abre sesion y devuelve el rol con el que se entro."""
+    cookie = os.environ.get("DOCUFLOW_SESSION")
+    if cookie:
+        AUTH["Cookie"] = f"docuflow_session={cookie}"
+        request = urllib.request.Request(f"{api}/auth/me", headers=AUTH)
+    else:
+        request = urllib.request.Request(f"{api}/auth/demo", data=b"", method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            if not cookie:
+                for header in response.headers.get_all("Set-Cookie") or []:
+                    if header.startswith("docuflow_session="):
+                        AUTH["Cookie"] = header.split(";", 1)[0]
+            return json.load(response)["role"]
+    except urllib.error.HTTPError as exc:
+        sys.exit(f"No pude iniciar sesion ({exc.code}). Revisa DOCUFLOW_SESSION.")
 
 
 def post_file(api: str, path: Path) -> dict:
@@ -119,14 +128,12 @@ def main() -> None:
     except urllib.error.URLError as exc:
         sys.exit(f"No pude alcanzar {api}/health: {exc}")
 
-    if health.get("auth_enabled"):
-        password = os.environ.get("AUTH_PASSWORD")
-        if not password:
-            sys.exit("La API pide contrasena. Exporta AUTH_PASSWORD antes de correr el seed.")
-        try:
-            login(api, password)
-        except urllib.error.HTTPError as exc:
-            sys.exit(f"Login fallido ({exc.code}). Revisa AUTH_PASSWORD.")
+    role = login(api)
+    if role == "demo":
+        sys.exit(
+            "Subir documentos requiere una cuenta real. Entra con Google en el navegador,\n"
+            "copia el valor de la cookie docuflow_session y exportala como DOCUFLOW_SESSION."
+        )
 
     print(f"API: {api}")
     print(f"  pgvector={health.get('pgvector')}  mock_llm={health.get('mock_llm')}")

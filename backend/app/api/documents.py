@@ -8,7 +8,9 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.auth import require
 from app.core.db import get_db
+from app.core.permissions import Permission
 from app.models import Document, DocumentStatus
 from app.schemas import DocumentList, DocumentSummary, UploadResponse
 from app.services.storage import (
@@ -23,6 +25,7 @@ router = APIRouter(prefix="/documents", tags=["documents"])
 @router.post("", response_model=UploadResponse, status_code=status.HTTP_201_CREATED)
 def upload_document(
     file: UploadFile = File(...),
+    _: object = Depends(require(Permission.upload)),
     db: Session = Depends(get_db),
 ) -> UploadResponse:
     """Recibe un archivo, lo deduplica por hash y encola su procesamiento.
@@ -105,7 +108,9 @@ def get_document(document_id: uuid.UUID, db: Session = Depends(get_db)) -> Docum
 
 @router.post("/{document_id}/reprocess", response_model=DocumentSummary)
 def reprocess_document(
-    document_id: uuid.UUID, db: Session = Depends(get_db)
+    document_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    _: object = Depends(require(Permission.reprocess)),
 ) -> DocumentSummary:
     """Reencola un documento. Util cuando mejoras el prompt de extraccion
     y queres volver a correr el pipeline sin resubir el archivo."""

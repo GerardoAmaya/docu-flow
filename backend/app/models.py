@@ -236,6 +236,49 @@ class ExtractedField(Base):
         return self.value_text
 
 
+class User(Base):
+    """Quien puede entrar. Google prueba la identidad; esta fila decide el acceso.
+
+    Nunca se borra: se desactiva. Asi el consumo historico de llm_calls sigue
+    atado a una persona y un acceso quitado se puede devolver.
+    """
+
+    __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint("role IN ('admin', 'reviewer', 'demo')", name="ck_users_role"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    # Siempre en minusculas: Google devuelve el correo tal cual lo escribio
+    # la persona y la comparacion tiene que ser exacta.
+    email: Mapped[str] = mapped_column(String(320), nullable=False, unique=True)
+    role: Mapped[str] = mapped_column(String(16), nullable=False)
+    display_name: Mapped[str | None] = mapped_column(String(128))
+    picture_url: Mapped[str | None] = mapped_column(String(500))
+    is_active: Mapped[bool] = mapped_column(
+        nullable=False, default=True, server_default="true"
+    )
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class RateLimitBucket(Base):
+    """Contador de ventana fija para los topes de uso.
+
+    En Postgres y no en memoria: sobrevive a reinicios del contenedor, que en
+    una VM chica pasan, y no hace falta otro servicio que vigilar.
+    """
+
+    __tablename__ = "rate_limit_buckets"
+
+    scope: Mapped[str] = mapped_column(String(64), primary_key=True)
+    key: Mapped[str] = mapped_column(String(128), primary_key=True)
+    window_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
 class LLMCall(Base):
     """Una fila por llamada al modelo. Alimenta el panel de costo y latencia.
 
@@ -248,6 +291,10 @@ class LLMCall(Base):
     id: Mapped[uuid.UUID] = _uuid_pk()
     document_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("documents.id", ondelete="SET NULL"), index=True
+    )
+    # Quien origino la llamada (el chat). Las del worker no tienen usuario.
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True
     )
     purpose: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     model: Mapped[str] = mapped_column(String(128), nullable=False)

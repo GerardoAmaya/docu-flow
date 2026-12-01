@@ -21,8 +21,9 @@ exacta.
 
 **[Demo en vivo](https://docu-flow-nine-xi.vercel.app)** · [API y documentación](https://34-26-167-167.sslip.io/docs)
 
-La demo pide una contraseña compartida: cada uso consume tokens reales, así que
-el acceso es por invitación. Si querés verla, pedímela.
+Entrá con **"Probar la demo"**, sin registro: ves las facturas y la revisión,
+las correcciones se simulan y el chat tiene un tope diario de preguntas. Las
+cuentas completas entran con Google, por invitación.
 
 La demo trae 12 facturas ya procesadas. Empezá por `hard_01.jpg` en la cola de
 revisión: es una foto degradada a propósito, y ahí se ve el flujo completo de
@@ -134,7 +135,7 @@ cuesta dinero solo donde aporta.
 Reproducir:
 
 ```bash
-AUTH_PASSWORD=... python scripts/evaluate.py --api https://34-26-167-167.sslip.io
+python scripts/evaluate.py --api https://docu-flow-nine-xi.vercel.app/api
 ```
 
 ## Decisiones técnicas

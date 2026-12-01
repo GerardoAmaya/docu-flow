@@ -119,6 +119,7 @@ def answer_question(
     *,
     top_k: int = 8,
     document_id: uuid.UUID | None = None,
+    user_id: uuid.UUID | None = None,
 ) -> RAGAnswer:
     hits = hybrid_search(db, question, limit=top_k, document_id=document_id)
 
@@ -132,7 +133,7 @@ def answer_question(
             discarded_citations=0,
         )
 
-    client = LLMClient(db, document_id=document_id)
+    client = LLMClient(db, document_id=document_id, user_id=user_id)
     response = client.complete_json(
         system=SYSTEM_PROMPT,
         prompt=f"Question: {question}\n\n{build_context(hits)}",

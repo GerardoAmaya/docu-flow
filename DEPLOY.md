@@ -96,7 +96,13 @@ MOCK_LLM=false
 VOYAGE_API_KEY=...
 EMBEDDING_PROVIDER=voyage
 CORS_ORIGINS=https://tu-frontend.vercel.app
-AUTH_PASSWORD=una-contraseña-larga-y-aleatoria
+ENVIRONMENT=production
+GOOGLE_CLIENT_ID=...apps.googleusercontent.com
+GOOGLE_CLIENT_SECRET=GOCSPX-...
+OAUTH_REDIRECT_URL=https://tu-frontend.vercel.app/api/auth/google/callback
+FRONTEND_URL=https://tu-frontend.vercel.app
+SESSION_SECRET=<python -c "import secrets; print(secrets.token_urlsafe(48))">
+ADMIN_EMAILS=tu-correo@gmail.com
 CHUNK_SIZE_CHARS=350
 CHUNK_OVERLAP_CHARS=80
 PRICE_INPUT_PER_MTOK={"claude-haiku-4-5-20251001": 1.0}
@@ -131,14 +137,14 @@ El build en una e2-micro tarda varios minutos.
 curl https://34-26-167-167.sslip.io/health
 ```
 
-Esperás `pgvector: true`, `mock_llm: false` y **`auth_enabled: true`**. Si
-`auth_enabled` sale en `false`, falta `AUTH_PASSWORD` y la API está abierta a
-cualquiera.
+Esperás `pgvector: true`, `mock_llm: false` y **`google_auth: true`**. Sin
+sesión, cualquier ruta de datos responde 401.
 
 ## 4. Datos de la demo
 
 ```bash
-AUTH_PASSWORD=... python scripts/seed_demo.py --api https://34-26-167-167.sslip.io
+# Entrá con Google en el navegador y copiá la cookie docuflow_session.
+DOCUFLOW_SESSION=... python scripts/seed_demo.py --api https://tu-frontend.vercel.app/api
 ```
 
 Sube las 12 facturas, espera a que se procesen e imprime la cola de revisión.
@@ -155,30 +161,35 @@ un solo documento antes de lanzar todos.
 En Vercel, importá el repositorio con `frontend` como directorio raíz:
 
 ```
-NEXT_PUBLIC_API_URL=https://34-26-167-167.sslip.io
+API_ORIGIN=https://34-26-167-167.sslip.io
 ```
 
-`NEXT_PUBLIC_*` se incrusta en el bundle **al construir**. Si cambiás la
-variable, hay que redesplegar; un push que ya estaba construyendo se queda con
-el valor viejo.
+El navegador nunca habla con la VM: Next reenvía `/api/*` a `API_ORIGIN`
+(ver `frontend/next.config.ts`). Así la cookie de sesión es del mismo dominio
+que el frontend, que es lo que los navegadores aceptan hoy, y las imágenes de
+página cargan sin token en la URL. `API_ORIGIN` se lee al construir: si cambia,
+hay que redesplegar.
 
-Y `CORS_ORIGINS` en el `.env.prod` tiene que tener el dominio real de Vercel.
-Sin eso el sitio carga, pero ninguna llamada a la API funciona.
+## 6. Google
+
+En Google Cloud → Google Auth Platform, creá un cliente "Aplicación web" con
+la URI de redirección `https://tu-frontend.vercel.app/api/auth/google/callback`
+(exactamente igual que `OAUTH_REDIRECT_URL`). Mientras la app esté en modo
+"Prueba", solo entran los correos agregados como usuarios de prueba; al
+publicarla, decide la lista de la tabla `users`, que se administra desde el
+panel "Usuarios y consumo".
 
 ---
 
 ## Verificación
 
 ```bash
-API=https://34-26-167-167.sslip.io
+API=https://tu-frontend.vercel.app/api
 
 curl -s $API/health | python3 -m json.tool
-curl -s -o /dev/null -w "%{http_code}\n" $API/documents     # 401: auth activa
-
-TOKEN=$(curl -s -X POST $API/auth/login -H 'Content-Type: application/json' \
-  -d "{\"password\":\"$AUTH_PASSWORD\"}" | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])')
-curl -s $API/review/queue -H "Authorization: Bearer $TOKEN" | python3 -m json.tool
-curl -s $API/stats/cost   -H "Authorization: Bearer $TOKEN" | python3 -m json.tool
+curl -s -o /dev/null -w "%{http_code}\n" $API/documents        # 401 sin sesión
+curl -s -c /tmp/demo -X POST $API/auth/demo | python3 -m json.tool   # entra el demo
+curl -s -b /tmp/demo -o /dev/null -w "%{http_code}\n" -F file=@x.pdf $API/documents  # 403
 ```
 
 Y en el navegador: entrá con la contraseña, abrí `hard_01.jpg`, hacé clic en
@@ -198,11 +209,12 @@ frena el gasto de verdad: las alertas de GCP solo avisan.
 
 ## Decisiones y limitaciones
 
-**Autenticación por contraseña compartida.** La demo es pública en internet y
-cada uso gasta tokens; sin login, cualquiera con el enlace podía subir
-documentos y vaciar el saldo. Una sola contraseña (`AUTH_PASSWORD`) emite
-tokens firmados que duran 7 días, y cambiarla los invalida todos. Para uso
-real haría falta usuarios y aislamiento por organización.
+**Google con lista de acceso, y un demo de un clic.** Google prueba quién es;
+la tabla `users` decide si entra y con qué rol (admin o revisión). El demo es
+público pero no puede subir, reprocesar ni guardar correcciones, y el chat
+tiene dos topes diarios en Postgres: por visitante y global. El global es el
+que acota el gasto, porque un visitante puede volver a entrar. Falta
+aislamiento por organización para uso real.
 
 **API y worker corren en el mismo contenedor.** Ambos necesitan el mismo
 `/data`: el worker escribe las imágenes de página y la API las sirve. A

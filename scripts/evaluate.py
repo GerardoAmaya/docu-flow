@@ -12,7 +12,7 @@ equipo exactamente que arreglar y que documentos rechazar en la entrada.
 Uso:
     python scripts/evaluate.py
     python scripts/evaluate.py --api http://localhost:8000 --markdown
-    AUTH_PASSWORD=... python scripts/evaluate.py --api https://<api-desplegada>
+    python scripts/evaluate.py --api https://docu-flow-nine-xi.vercel.app/api
 """
 
 from __future__ import annotations
@@ -47,22 +47,28 @@ COMPARED_FIELDS = [
 ]
 
 
-# Token de sesion; se llena en main() si hay AUTH_PASSWORD en el entorno.
+# Sesion: cookie de una cuenta real (DOCUFLOW_SESSION, copiada del navegador
+# tras entrar con Google) o, si no hay, la del demo de un clic.
 AUTH: dict[str, str] = {}
 
 
-def login(api: str, password: str) -> None:
-    request = urllib.request.Request(
-        f"{api}/auth/login",
-        data=json.dumps({"password": password}).encode(),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
+def login(api: str) -> str:
+    """Abre sesion y devuelve el rol con el que se entro."""
+    cookie = os.environ.get("DOCUFLOW_SESSION")
+    if cookie:
+        AUTH["Cookie"] = f"docuflow_session={cookie}"
+        request = urllib.request.Request(f"{api}/auth/me", headers=AUTH)
+    else:
+        request = urllib.request.Request(f"{api}/auth/demo", data=b"", method="POST")
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
-            AUTH["Authorization"] = f"Bearer {json.load(response)['token']}"
+            if not cookie:
+                for header in response.headers.get_all("Set-Cookie") or []:
+                    if header.startswith("docuflow_session="):
+                        AUTH["Cookie"] = header.split(";", 1)[0]
+            return json.load(response)["role"]
     except urllib.error.HTTPError as exc:
-        sys.exit(f"Login fallido ({exc.code}). Revisa AUTH_PASSWORD.")
+        sys.exit(f"No pude iniciar sesion ({exc.code}). Revisa DOCUFLOW_SESSION.")
 
 
 def fetch(url: str) -> dict:
@@ -112,8 +118,7 @@ def main() -> None:
         sys.exit(f"No encuentro {GROUND_TRUTH}. Corre scripts/generate_fixtures.py primero.")
 
     truth = {t["file"]: t for t in json.loads(GROUND_TRUTH.read_text(encoding="utf-8"))}
-    if password := os.environ.get("AUTH_PASSWORD"):
-        login(args.api, password)
+    login(args.api)
 
     documents = fetch(f"{args.api}/documents?limit=200")["items"]
 

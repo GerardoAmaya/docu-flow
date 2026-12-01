@@ -1,83 +1,123 @@
-"""Autenticacion minima por contrasena compartida.
+"""Sesion y permisos.
 
-La demo la usan pocas personas con una sola contrasena. No hace falta una
-tabla de usuarios: el login compara contra AUTH_PASSWORD y devuelve un token
-firmado con HMAC que expira. Sin dependencias nuevas, solo la stdlib.
+Dos formas de entrar: Google para las cuentas reales y un clic para el demo
+publico. En las dos, la sesion es una cookie HttpOnly firmada: ningun script
+de la pagina la puede leer, que es por donde se roban las sesiones.
 
-Si AUTH_PASSWORD no esta definida, la autenticacion queda desactivada (util en
-desarrollo y tests). /health lo reporta para que un despliegue sin contrasena
-se note de inmediato.
+**Google dice quien es; la tabla `users` dice si entra.** Un correo que no
+este ahi se rechaza aunque Google lo haya verificado.
 """
 
 from __future__ import annotations
 
-import base64
-import hashlib
-import hmac
-import json
-import time
+import logging
+import secrets
+from typing import Annotated
 
-from fastapi import HTTPException, Request, status
+from fastapi import Depends, HTTPException, Request, status
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.db import get_db
+from app.core.permissions import Permission, Role, can
+from app.models import User
+
+log = logging.getLogger("docuflow.auth")
+
+SESSION_EMAIL = "user_email"
+# Identifica a cada visitante del demo. La cuenta demo es una sola fila
+# compartida; sin esto, el tope "por visitante" seria un tope para todos.
+SESSION_VISITOR = "demo_visitor"
 
 
-def auth_enabled() -> bool:
-    return bool(settings.auth_password)
+def current_user(request: Request, db: Annotated[Session, Depends(get_db)]) -> User:
+    """El usuario de la sesion, comprobado contra la base en cada peticion.
 
-
-def _secret() -> bytes:
-    # Derivado de la contrasena si no hay un secreto propio: cambiar la
-    # contrasena invalida todos los tokens emitidos, que es lo que se espera.
-    base = settings.auth_secret or f"docuflow-token:{settings.auth_password}"
-    return hashlib.sha256(base.encode()).digest()
-
-
-def _b64(data: bytes) -> str:
-    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
-
-
-def _unb64(data: str) -> bytes:
-    return base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))
-
-
-def check_password(candidate: str) -> bool:
-    expected = (settings.auth_password or "").encode()
-    return hmac.compare_digest(candidate.encode(), expected)
-
-
-def issue_token() -> tuple[str, int]:
-    expires_at = int(time.time()) + settings.auth_token_ttl_hours * 3600
-    payload = _b64(json.dumps({"exp": expires_at}).encode())
-    signature = _b64(hmac.new(_secret(), payload.encode(), hashlib.sha256).digest())
-    return f"{payload}.{signature}", expires_at
-
-
-def verify_token(token: str) -> bool:
-    try:
-        payload, signature = token.split(".", 1)
-        expected = _b64(hmac.new(_secret(), payload.encode(), hashlib.sha256).digest())
-        if not hmac.compare_digest(signature, expected):
-            return False
-        return int(json.loads(_unb64(payload))["exp"]) > time.time()
-    except (ValueError, KeyError, TypeError):
-        return False
-
-
-def require_auth(request: Request) -> None:
-    """Dependencia para todas las rutas protegidas.
-
-    Acepta `Authorization: Bearer <token>` o `?token=` en la URL. Lo segundo
-    existe solo porque un <img src> no puede mandar headers.
+    De la cookie solo se cree el correo. Quitarle el acceso a alguien surte
+    efecto en su siguiente peticion, no cuando le venza la sesion.
     """
-    if not auth_enabled():
-        return
-    header = request.headers.get("authorization", "")
-    token = header[7:] if header.lower().startswith("bearer ") else ""
-    token = token or request.query_params.get("token", "")
-    if not token or not verify_token(token):
-        raise HTTPException(
-            status.HTTP_401_UNAUTHORIZED,
-            "Not authenticated.",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+    email = request.session.get(SESSION_EMAIL)
+    if not email:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Hay que iniciar sesión.")
+
+    user = db.scalar(select(User).where(User.email == email.lower(), User.is_active.is_(True)))
+    if user is None:
+        request.session.clear()
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Esta cuenta ya no tiene acceso.")
+    return user
+
+
+CurrentUser = Annotated[User, Depends(current_user)]
+
+
+def require(permission: Permission):
+    """Dependencia que exige un permiso concreto."""
+
+    def check(user: CurrentUser) -> User:
+        if not can(user.role, permission):
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                "Tu cuenta no tiene permiso para esta acción.",
+            )
+        return user
+
+    return check
+
+
+def authorized(db: Session, email: str) -> User | None:
+    """La fila si el correo puede entrar; None si no. No crea nada."""
+    return db.scalar(
+        select(User).where(User.email == email.strip().lower(), User.is_active.is_(True))
+    )
+
+
+def open_session(request: Request, db: Session, user: User) -> None:
+    # Se limpia antes: si alguien entra con otra cuenta en el mismo navegador
+    # no hereda el visitante ni el estado OAuth de la sesion anterior.
+    request.session.clear()
+    request.session[SESSION_EMAIL] = user.email
+    if user.role == Role.demo.value:
+        request.session[SESSION_VISITOR] = secrets.token_urlsafe(16)
+    user.last_login_at = func.now()
+    db.commit()
+    log.info("entro %s como %s", user.email, user.role)
+
+
+def close_session(request: Request) -> None:
+    request.session.clear()
+
+
+def ensure_demo_user(db: Session) -> User | None:
+    """Crea el usuario demo si no existe. Si alguien le cambio el rol, lo baja.
+
+    Su rol es lo que lo hace seguro: la cuenta publica nunca puede escalar por
+    un cambio en la base.
+    """
+    if not settings.demo_enabled:
+        return None
+    email = settings.demo_email.strip().lower()
+    user = db.scalar(select(User).where(User.email == email))
+    if user is None:
+        user = User(email=email, role=Role.demo.value, display_name="Visitante demo")
+        db.add(user)
+        db.commit()
+    elif user.role != Role.demo.value or not user.is_active:
+        user.role = Role.demo.value
+        user.is_active = True
+        db.commit()
+    return user
+
+
+def seed_admins(db: Session) -> None:
+    """Siembra los admins de ADMIN_EMAILS.
+
+    Solo crea. Nunca pisa el rol de una fila existente ni reactiva a alguien
+    desactivado desde el panel: la configuracion no debe deshacer lo que un
+    admin decidio.
+    """
+    for email in settings.admin_email_list:
+        if db.scalar(select(User).where(User.email == email)) is None:
+            db.add(User(email=email, role=Role.admin.value))
+            log.info("admin sembrado: %s", email)
+    db.commit()

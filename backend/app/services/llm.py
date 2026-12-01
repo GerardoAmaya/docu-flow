@@ -55,9 +55,16 @@ def estimate_cost(model: str, input_tokens: int, output_tokens: int) -> float:
 class LLMClient:
     """Envuelve la API de Anthropic y deja una fila en llm_calls por llamada."""
 
-    def __init__(self, db: Session, document_id: uuid.UUID | None = None) -> None:
+    def __init__(
+        self,
+        db: Session,
+        document_id: uuid.UUID | None = None,
+        user_id: uuid.UUID | None = None,
+    ) -> None:
         self.db = db
         self.document_id = document_id
+        # Quien origino la llamada; alimenta el consumo por usuario del panel.
+        self.user_id = user_id
         self._client = None
 
     def _anthropic(self):
@@ -177,6 +184,7 @@ class LLMClient:
         self.db.add(
             LLMCall(
                 document_id=self.document_id,
+                user_id=self.user_id,
                 purpose=purpose,
                 model=model,
                 input_tokens=input_tokens,

@@ -3,6 +3,9 @@
 import { Suspense, use, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
+import { toast } from "sonner";
+
+import { useSession } from "@/lib/session";
 import {
   BBox,
   DocumentSummary,
@@ -29,6 +32,7 @@ export default function ReviewPage({ params }: { params: Promise<{ id: string }>
 }
 
 function Review({ id }: { id: string }) {
+  const { can } = useSession();
   const search = useSearchParams();
 
   const [document, setDocument] = useState<DocumentSummary | null>(null);
@@ -82,6 +86,28 @@ function Review({ id }: { id: string }) {
 
   async function save(field: ExtractedFieldData) {
     const value = draft[field.id] ?? field.corrected_value ?? field.value_text ?? "";
+    // En el demo la correccion se ve y se siente, pero no se guarda: la cuenta
+    // es compartida y lo que uno corrija lo veria el siguiente visitante.
+    if (!can("correct")) {
+      setFields((prev) =>
+        prev.map((f) =>
+          f.id === field.id
+            ? {
+                ...f,
+                corrected_value: value,
+                needs_review: false,
+                reviewed_at: new Date().toISOString(),
+                reviewed_by: "demo (simulado)",
+              }
+            : f,
+        ),
+      );
+      setDraft((prev) => { const n = { ...prev }; delete n[field.id]; return n; });
+      toast.success("Corrección simulada", {
+        description: "En el demo no se guarda: al recargar vuelve el valor original.",
+      });
+      return;
+    }
     setSaving(field.id);
     setError(null);
     try {

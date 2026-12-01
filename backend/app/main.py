@@ -1,19 +1,42 @@
+import logging
+import secrets
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
+from starlette.middleware.sessions import SessionMiddleware
 
-from app.api import auth, chat, documents, invoices, pages, search
-from app.core.auth import auth_enabled, require_auth
+from app.api import auth, chat, documents, invoices, pages, search, users
+from app.core.auth import ensure_demo_user, require, seed_admins
 from app.core.config import settings
-from app.core.db import engine
+from app.core.db import SessionLocal, engine
+from app.core.permissions import Permission
+
+log = logging.getLogger("docuflow")
+
+
+def _session_secret() -> str:
+    """Secreto de la cookie. En produccion, sin el no se arranca.
+
+    Uno aleatorio en produccion cerraria todas las sesiones en cada despliegue
+    y, con varias replicas, cada una rechazaria las cookies de las otras.
+    """
+    if settings.session_secret:
+        return settings.session_secret
+    if settings.is_production:
+        raise RuntimeError("SESSION_SECRET es obligatorio en produccion.")
+    log.warning("SESSION_SECRET no definido: se usa uno temporal (solo desarrollo).")
+    return secrets.token_urlsafe(32)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     with engine.connect() as conn:
         conn.execute(text("SELECT 1"))
+    with SessionLocal() as db:
+        seed_admins(db)
+        ensure_demo_user(db)
     yield
 
 
@@ -31,16 +54,28 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
     allow_headers=["*"],
 )
+# Cookie HttpOnly firmada. same_site=lax basta: el front llega a la API por
+# el proxy de Vercel, asi que para el navegador es el mismo sitio.
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=_session_secret(),
+    session_cookie="docuflow_session",
+    max_age=settings.session_max_age_seconds,
+    same_site="lax",
+    https_only=settings.is_production,
+)
 
 
-# /health y /auth/login quedan publicos; todo lo demas exige token.
-protected = [Depends(require_auth)]
+# /health y /auth/* quedan publicos. Leer exige `view`; las acciones que
+# escriben o gastan piden ademas su propio permiso en cada endpoint.
+can_view = [Depends(require(Permission.view))]
 app.include_router(auth.router)
-app.include_router(documents.router, dependencies=protected)
-app.include_router(pages.router, dependencies=protected)
-app.include_router(invoices.router, dependencies=protected)
-app.include_router(search.router, dependencies=protected)
-app.include_router(chat.router, dependencies=protected)
+app.include_router(users.router)
+app.include_router(documents.router, dependencies=can_view)
+app.include_router(pages.router, dependencies=can_view)
+app.include_router(invoices.router, dependencies=can_view)
+app.include_router(search.router, dependencies=can_view)
+app.include_router(chat.router)
 
 
 @app.get("/health", tags=["infra"])
@@ -55,7 +90,8 @@ def health() -> dict:
         "status": "ok",
         "database": "connected",
         "pgvector": bool(has_vector),
-        "auth_enabled": auth_enabled(),
+        "google_auth": bool(settings.google_client_id and settings.google_client_secret),
+        "demo_enabled": settings.demo_enabled,
         "mock_llm": settings.mock_llm,
         "embedding_provider": settings.embedding_provider,
         "embedding_dim": settings.embedding_dim,

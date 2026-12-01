@@ -1,7 +1,9 @@
 // Cliente de la API. Todo pasa por aqui para que el manejo de errores y la
 // URL base vivan en un solo lugar.
 
-export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+// Mismo origen: Next reenvia /api a la VM (ver next.config.ts). La sesion es
+// una cookie HttpOnly que el navegador manda solo; aqui no se toca ningun token.
+export const API_URL = "/api";
 
 export type DocumentStatus =
   | "pending"
@@ -54,73 +56,127 @@ export interface PageSummary {
 }
 
 // --- Sesion ---
-// El token vive en localStorage y viaja como Bearer. No usamos cookie porque
-// la API esta en otro dominio y los navegadores bloquean cookies de terceros.
-const TOKEN_KEY = "docuflow.token";
 
-export function getToken(): string | null {
-  try {
-    return typeof window === "undefined" ? null : localStorage.getItem(TOKEN_KEY);
-  } catch {
-    return null;
+export type Permission =
+  | "view"
+  | "upload"
+  | "correct"
+  | "reprocess"
+  | "chat"
+  | "manage_users";
+
+export type Role = "admin" | "reviewer" | "demo";
+
+export interface Profile {
+  email: string;
+  role: Role;
+  display_name: string | null;
+  picture_url: string | null;
+  permissions: Permission[];
+  chat_quota: { used: number; limit: number; remaining: number };
+}
+
+/** Error con el codigo HTTP, para decidir que decirle a la persona. */
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message);
   }
 }
 
-export function setToken(token: string): void {
+/** El mensaje que la API puso en `detail`, o uno generico si no hay. */
+async function errorFrom(response: Response): Promise<ApiError> {
+  let message = `Error ${response.status}`;
   try {
-    localStorage.setItem(TOKEN_KEY, token);
+    const body = await response.json();
+    if (typeof body?.detail === "string") message = body.detail;
   } catch {
-    /* modo privado sin storage: la sesion dura lo que la pestana */
+    /* sin cuerpo JSON: queda el generico */
   }
+  return new ApiError(response.status, message);
 }
 
-export function clearToken(): void {
-  try {
-    localStorage.removeItem(TOKEN_KEY);
-  } catch {
-    /* nada que limpiar */
-  }
-}
-
-export function authHeaders(): Record<string, string> {
-  const token = getToken();
-  return token ? { Authorization: `Bearer ${token}` } : {};
-}
-
-// Un 401 significa token vencido o ausente: volvemos al login.
+// Sin sesion (o con una que ya no vale) se vuelve a la entrada. Un 403 no:
+// es una accion que esta cuenta no puede hacer, y la pantalla lo explica.
 export function handleUnauthorized(response: Response): void {
   if (response.status === 401 && typeof window !== "undefined") {
-    clearToken();
-    if (window.location.pathname !== "/login") window.location.href = "/login";
+    if (window.location.pathname !== "/entrar") window.location.href = "/entrar";
   }
-}
-
-export async function login(password: string): Promise<void> {
-  const response = await fetch(`${API_URL}/auth/login`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ password }),
-  });
-  if (response.status === 401) throw new Error("Contraseña incorrecta.");
-  if (response.status === 429) throw new Error("Demasiados intentos. Espera unos minutos.");
-  if (!response.ok) throw new Error(`Error ${response.status} al iniciar sesión.`);
-  const data = (await response.json()) as { token: string };
-  setToken(data.token);
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_URL}${path}`, {
     ...init,
-    headers: { "Content-Type": "application/json", ...authHeaders(), ...(init?.headers ?? {}) },
+    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
     cache: "no-store",
+    credentials: "same-origin",
   });
   handleUnauthorized(response);
-  if (!response.ok) {
-    const body = await response.text();
-    throw new Error(`${response.status} ${response.statusText}: ${body.slice(0, 200)}`);
-  }
+  if (!response.ok) throw await errorFrom(response);
   return response.json() as Promise<T>;
 }
+
+export const authApi = {
+  // Navegacion completa, no fetch: Google tiene que ver el navegador.
+  googleStartUrl: `${API_URL}/auth/google/start`,
+
+  me: async (): Promise<Profile | null> => {
+    const response = await fetch(`${API_URL}/auth/me`, {
+      cache: "no-store",
+      credentials: "same-origin",
+    });
+    if (response.status === 401 || response.status === 403) return null;
+    if (!response.ok) throw await errorFrom(response);
+    return response.json();
+  },
+
+  demo: () => request<Profile>("/auth/demo", { method: "POST" }),
+
+  logout: () => request<{ ok: boolean }>("/auth/logout", { method: "POST" }),
+};
+
+export interface AdminUser {
+  id: string;
+  email: string;
+  display_name: string | null;
+  picture_url: string | null;
+  role: Exclude<Role, "demo">;
+  is_active: boolean;
+  last_login_at: string | null;
+  created_at: string | null;
+  chat_calls: number;
+  cost_usd: number;
+}
+
+export interface AdminOverview {
+  demo: {
+    enabled: boolean;
+    chat_today: number;
+    chat_limit_per_day: number;
+    chat_limit_per_visitor: number;
+    last_login_at: string | null;
+    chat_calls_total: number;
+    cost_usd_total: number;
+  };
+  month_cost_usd: number;
+}
+
+export const adminApi = {
+  users: () => request<{ items: AdminUser[] }>("/admin/users"),
+  overview: () => request<AdminOverview>("/admin/overview"),
+  create: (email: string, role: AdminUser["role"]) =>
+    request<AdminUser>("/admin/users", {
+      method: "POST",
+      body: JSON.stringify({ email, role }),
+    }),
+  update: (id: string, changes: Partial<Pick<AdminUser, "role" | "is_active">>) =>
+    request<AdminUser>(`/admin/users/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(changes),
+    }),
+};
 
 export const api = {
   listDocuments: () =>
@@ -134,15 +190,19 @@ export const api = {
   listFields: (id: string) =>
     request<{ items: ExtractedFieldData[] }>(`/documents/${id}/fields`),
 
-  correctField: (fieldId: string, value: string, reviewedBy = "revisor") =>
+  // Quien corrige lo pone la API desde la sesion, no el cliente.
+  correctField: (fieldId: string, value: string) =>
     request<ExtractedFieldData>(`/fields/${fieldId}`, {
       method: "PATCH",
-      body: JSON.stringify({ corrected_value: value, reviewed_by: reviewedBy }),
+      body: JSON.stringify({ corrected_value: value }),
     }),
 
+  reprocess: (id: string) =>
+    request<DocumentSummary>(`/documents/${id}/reprocess`, { method: "POST" }),
+
+  // Mismo origen: el <img> manda la cookie solo, sin token en la URL.
   pageImageUrl: (documentId: string, pageNumber: number) =>
-    // <img> no puede mandar headers, asi que el token va en la URL.
-    `${API_URL}/documents/${documentId}/pages/${pageNumber}/image?token=${encodeURIComponent(getToken() ?? "")}`,
+    `${API_URL}/documents/${documentId}/pages/${pageNumber}/image`,
 };
 
 // Etiquetas en el idioma del usuario, no los nombres de columna de la base.
@@ -206,6 +266,7 @@ export interface ChatAnswer {
   is_aggregate_question: boolean;
   covers_full_corpus: boolean;
   citations: Citation[];
+  quota_remaining: number | null;
 }
 
 export const extraApi = {
