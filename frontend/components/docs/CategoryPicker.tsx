@@ -19,7 +19,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { api } from "@/lib/api";
-import { CATEGORIES, categoryMeta } from "@/lib/categories";
+import { categoryList, categoryMeta } from "@/lib/categories";
+import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 export function CategoryChip({
@@ -38,10 +39,11 @@ export function CategoryChip({
   iconOnlyOnPhone?: boolean;
   children?: ReactNode;
 }) {
-  const meta = categoryMeta(category, label);
+  const { t } = useI18n();
+  const meta = categoryMeta(category, t.categories, label);
   return (
     <span
-      title={iconOnlyOnPhone ? label || meta.label : undefined}
+      title={iconOnlyOnPhone ? meta.label : undefined}
       className={cn(
         "inline-flex min-w-0 items-center gap-1.5 rounded-full font-medium",
         compact ? "px-1.5 py-px text-[11px]" : "px-2.5 py-1 text-xs",
@@ -54,7 +56,7 @@ export function CategoryChip({
     >
       <meta.icon className={cn("shrink-0", compact ? "size-3" : "size-3.5")} aria-hidden />
       <span className={cn("truncate", iconOnlyOnPhone && "sr-only sm:not-sr-only")}>
-        {label || meta.label}
+        {meta.label}
       </span>
       {children}
     </span>
@@ -77,29 +79,30 @@ export function CategoryPicker({
   onChange: (category: string | null, label: string | null) => void;
 }) {
   const [saving, setSaving] = useState(false);
+  const { t } = useI18n();
 
   if (!editable) return <CategoryChip category={category} label={label} />;
 
   async function choose(next: string) {
     if (next === category) return;
-    const meta = categoryMeta(next);
+    const meta = categoryMeta(next, t.categories);
     const before = { category, label };
     // Optimista: la pastilla cambia ya; si falla, vuelve.
     onChange(next, meta.label);
     if (simulated) {
-      toast.success("Categoría simulada", {
-        description: "En el demo no se guarda: al recargar vuelve la original.",
-      });
+      toast.success(t.categoryPicker.simulated, { description: t.categoryPicker.simulatedNote });
       return;
     }
     setSaving(true);
     try {
       const saved = await api.setCategory(documentId, next);
       onChange(saved.category, saved.category_label);
-      toast.success("Categoría actualizada", { description: saved.category_label });
+      toast.success(t.categoryPicker.saved, {
+        description: categoryMeta(saved.category, t.categories, saved.category_label).label,
+      });
     } catch (err) {
       onChange(before.category, before.label);
-      toast.error("No se guardó la categoría", {
+      toast.error(t.categoryPicker.failed, {
         description: err instanceof Error ? err.message : String(err),
       });
     } finally {
@@ -111,7 +114,7 @@ export function CategoryPicker({
     <DropdownMenu>
       <DropdownMenuTrigger
         disabled={saving}
-        aria-label={`Categoría: ${label ?? categoryMeta(category).label}. Cambiar`}
+        aria-label={t.categoryPicker.aria(categoryMeta(category, t.categories, label).label)}
         className="group inline-flex items-center rounded-full transition-[filter] outline-none hover:brightness-95 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 dark:hover:brightness-125"
       >
         <CategoryChip category={category} label={label} className="pr-2">
@@ -123,11 +126,12 @@ export function CategoryPicker({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-64">
         <DropdownMenuLabel className="text-xs text-muted-foreground">
-          Categoría de gasto{simulated && " · simulado en el demo"}
+          {t.categoryPicker.menuTitle}
+          {simulated && t.categoryPicker.simulatedSuffix}
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
         <DropdownMenuRadioGroup value={category ?? ""} onValueChange={choose}>
-          {CATEGORIES.map((c) => (
+          {categoryList(t.categories).map((c) => (
             <DropdownMenuRadioItem key={c.key} value={c.key} className="gap-2">
               <span
                 className="grid size-6 place-items-center rounded-md"

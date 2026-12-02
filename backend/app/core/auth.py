@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.db import get_db
+from app.core.i18n import tr
 from app.core.permissions import Permission, Role, can
 from app.models import User
 
@@ -39,12 +40,17 @@ def current_user(request: Request, db: Annotated[Session, Depends(get_db)]) -> U
     """
     email = request.session.get(SESSION_EMAIL)
     if not email:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Hay que iniciar sesión.")
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED, tr("Hay que iniciar sesión.", "You need to sign in.")
+        )
 
     user = db.scalar(select(User).where(User.email == email.lower(), User.is_active.is_(True)))
     if user is None:
         request.session.clear()
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Esta cuenta ya no tiene acceso.")
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            tr("Esta cuenta ya no tiene acceso.", "This account no longer has access."),
+        )
     return user
 
 
@@ -58,7 +64,10 @@ def require(permission: Permission):
         if not can(user.role, permission):
             raise HTTPException(
                 status.HTTP_403_FORBIDDEN,
-                "Tu cuenta no tiene permiso para esta acción.",
+                tr(
+                    "Tu cuenta no tiene permiso para esta acción.",
+                    "Your account isn't allowed to do this.",
+                ),
             )
         return user
 

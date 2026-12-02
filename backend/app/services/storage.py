@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from app.core.config import settings
+from app.core.i18n import tr
 
 # Firmas binarias de los formatos aceptados. No confiamos en el content-type
 # que manda el cliente: un .exe renombrado a .pdf llega con content-type de PDF.
@@ -63,8 +64,12 @@ def detect_mime_type(header: bytes) -> str:
     if text.startswith((b"{", b"eyJ", b'"eyJ')) or (header.strip() == b"" and header):
         return JSON_MIME
     raise UnsupportedFileType(
-        "Tipo de archivo no admitido. Se aceptan PDF, JPEG, PNG, TIFF y el JSON de la "
-        "factura electrónica."
+        tr(
+            "Tipo de archivo no admitido. Se aceptan PDF, JPEG, PNG, TIFF y el JSON de la "
+            "factura electrónica.",
+            "File type not supported. PDF, JPEG, PNG, TIFF and the electronic invoice "
+            "JSON are accepted.",
+        )
     )
 
 
@@ -87,7 +92,7 @@ def store_upload(stream: BinaryIO, max_mb: int | None = None) -> StoredFile:
     """
     header = stream.read(16)
     if not header:
-        raise UnsupportedFileType("Empty file.")
+        raise UnsupportedFileType(tr("El archivo está vacío.", "The file is empty."))
     mime_type = detect_mime_type(header)
 
     max_mb = max_mb or settings.max_upload_mb
@@ -110,11 +115,18 @@ def store_upload(stream: BinaryIO, max_mb: int | None = None) -> StoredFile:
                 if size > max_bytes:
                     if mime_type == JSON_MIME:
                         raise FileTooLarge(
-                            f"El JSON pesa más de {max_mb} MB; una factura electrónica "
-                            "pesa unos pocos KB."
+                            tr(
+                                f"El JSON pesa más de {max_mb} MB; una factura electrónica "
+                                "pesa unos pocos KB.",
+                                f"The JSON is over {max_mb} MB; an electronic invoice is "
+                                "a few KB.",
+                            )
                         )
                     raise FileTooLarge(
-                        f"El archivo pesa más de {max_mb} MB, el máximo por archivo."
+                        tr(
+                            f"El archivo pesa más de {max_mb} MB, el máximo por archivo.",
+                            f"The file is over {max_mb} MB, the maximum per file.",
+                        )
                     )
                 hasher.update(chunk)
                 out.write(chunk)
@@ -158,7 +170,12 @@ def count_pages(path: str, mime_type: str) -> int:
     try:
         pdf = pdfium.PdfDocument(path)
     except pdfium.PdfiumError as exc:
-        raise UnsupportedFileType("The PDF could not be opened (damaged?).") from exc
+        raise UnsupportedFileType(
+            tr(
+                "El PDF no se pudo abrir (¿está dañado?).",
+                "The PDF could not be opened (damaged?).",
+            )
+        ) from exc
     try:
         return len(pdf)
     finally:
@@ -177,10 +194,17 @@ def _check_image_size(path: str) -> None:
         with Image.open(path) as image:
             width, height = image.size
     except (OSError, Image.DecompressionBombError) as exc:
-        raise UnsupportedFileType("La imagen no se pudo abrir.") from exc
+        raise UnsupportedFileType(
+            tr("La imagen no se pudo abrir.", "The image could not be opened.")
+        ) from exc
     megapixels = width * height / 1_000_000
     if megapixels > settings.max_image_megapixels:
         raise FileTooLarge(
-            f"La imagen tiene {megapixels:.0f} megapíxeles; el máximo es "
-            f"{settings.max_image_megapixels}. Redúcela o tómala con menos resolución."
+            tr(
+                f"La imagen tiene {megapixels:.0f} megapíxeles; el máximo es "
+                f"{settings.max_image_megapixels}. Redúcela o tómala con menos resolución.",
+                f"The image has {megapixels:.0f} megapixels; the maximum is "
+                f"{settings.max_image_megapixels}. "
+                "Shrink it or take it at a lower resolution.",
+            )
         )

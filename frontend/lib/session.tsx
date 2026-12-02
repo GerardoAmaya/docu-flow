@@ -101,9 +101,3 @@ export function RequireSession({ children }: { children: ReactNode }) {
   if (loading || !profile) return null;
   return <>{children}</>;
 }
-
-export const ROLE_LABEL: Record<Profile["role"], string> = {
-  admin: "Administración",
-  reviewer: "Revisión",
-  demo: "Demo",
-};

@@ -13,6 +13,7 @@ import { Area, AreaChart, YAxis } from "recharts";
 
 import { CountUp } from "@/components/CountUp";
 import { ChartContainer, type ChartConfig } from "@/components/ui/chart";
+import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 import { percent } from "./format";
@@ -104,6 +105,7 @@ function Delta({
   goodWhen: "up" | "down" | "neutral";
   label?: string;
 }) {
+  const k = useI18n().t.dashboard.kpi;
   if (value === null) {
     return label ? <span className="text-xs text-muted-foreground">{label}</span> : null;
   }
@@ -125,7 +127,7 @@ function Delta({
         )}
       >
         <Arrow className="size-3" aria-hidden />
-        <span className="sr-only">{up ? "Subió" : flat ? "Igual" : "Bajó"}</span>
+        <span className="sr-only">{flat ? k.flat : up ? k.up : k.down}</span>
         {flat ? "0\u202F%" : percent(Math.abs(value), Math.abs(value) < 0.1 ? 1 : 0)}
       </span>
       {label && <span className="text-muted-foreground">{label}</span>}
@@ -133,9 +135,9 @@ function Delta({
   );
 }
 
-const sparkConfig = { v: { label: "Valor", color: "var(--primary)" } } satisfies ChartConfig;
-
 function Sparkline({ values, still }: { values: number[]; still: boolean }) {
+  const label = useI18n().t.dashboard.kpi.value;
+  const sparkConfig = { v: { label, color: "var(--primary)" } } satisfies ChartConfig;
   const data = values.map((v, i) => ({ i, v }));
   const gradient = `spark-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   return (

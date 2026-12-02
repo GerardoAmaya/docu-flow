@@ -18,18 +18,16 @@ import {
   type ChartConfig,
 } from "@/components/ui/chart";
 import type { DocumentStats, OcrStats } from "@/lib/dashboard-api";
+import { useI18n } from "@/lib/i18n";
 
 import { ChartCard, ChartEmpty } from "./ChartCard";
 import { duration, integer } from "./format";
 
-const config = {
-  ocr: { label: "Confianza OCR", color: "var(--primary)" },
-  low: {
-    label: "Baja calidad",
-    color: "color-mix(in oklab, var(--resaltador) 72%, var(--atencion-tinta))",
-  },
-  good: { label: "Legible", color: "var(--primary)" },
-} satisfies ChartConfig;
+const COLORS = {
+  ocr: "var(--primary)",
+  low: "color-mix(in oklab, var(--resaltador) 72%, var(--atencion-tinta))",
+  good: "var(--primary)",
+};
 
 export function OcrQualityChart({
   ocr,
@@ -41,6 +39,10 @@ export function OcrQualityChart({
   index: number;
 }) {
   const still = useReducedMotion();
+  const w = useI18n().t.dashboard.ocr;
+  const config = Object.fromEntries(
+    (Object.keys(COLORS) as (keyof typeof COLORS)[]).map((k) => [k, { label: w.legend[k], color: COLORS[k] }]),
+  ) satisfies ChartConfig;
   const avg = ocr.avg_confidence ?? 0;
   const gaugeLow = avg < ocr.min_confidence;
   const gauge = [{ name: "ocr", value: avg, fill: gaugeLow ? "var(--color-low)" : "var(--color-ocr)" }];
@@ -48,27 +50,29 @@ export function OcrQualityChart({
 
   return (
     <ChartCard
-      title="Calidad del escaneo"
+      title={w.title}
       icon={ScanLine}
       index={index}
       description={
         <>
-          Confianza media del OCR por página. Bajo{" "}
-          <span className="figure">{ocr.min_confidence}</span> se marca como escaneo dudoso.
+          {w.description.before}
+          <span className="figure">{ocr.min_confidence}</span>
+          {w.description.after}
         </>
       }
       footer={
         <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-1">
           <Clock className="size-3.5" aria-hidden />
-          De subida a listo: mediana{" "}
-          <span className="figure text-foreground">{duration(documents.processing_p50_s)}</span>, y el
-          10 % más lento pasa de{" "}
-          <span className="figure text-foreground">{duration(documents.processing_p90_s)}</span>.
+          {w.timing.before}
+          <span className="figure text-foreground">{duration(documents.processing_p50_s)}</span>
+          {w.timing.middle}
+          <span className="figure text-foreground">{duration(documents.processing_p90_s)}</span>
+          {w.timing.after}
         </span>
       }
     >
       {ocr.pages_with_ocr === 0 ? (
-        <ChartEmpty icon={ScanLine} title="Todavía no hay páginas leídas" />
+        <ChartEmpty icon={ScanLine} title={w.empty} />
       ) : (
         <div className="grid items-center gap-4 sm:grid-cols-[auto_1fr]">
           <div className="relative mx-auto size-40">
@@ -97,7 +101,7 @@ export function OcrQualityChart({
                   {Math.round(avg)}
                   <span className="text-sm text-muted-foreground">/100</span>
                 </p>
-                <p className="text-xs text-muted-foreground">confianza media</p>
+                <p className="text-xs text-muted-foreground">{w.avg}</p>
               </div>
             </div>
           </div>
@@ -105,11 +109,11 @@ export function OcrQualityChart({
           <div className="min-w-0">
             <dl className="grid grid-cols-2 gap-3 text-sm">
               <div>
-                <dt className="text-xs text-muted-foreground">Páginas leídas</dt>
+                <dt className="text-xs text-muted-foreground">{w.pages}</dt>
                 <dd className="figure text-lg font-semibold">{integer(ocr.pages_with_ocr)}</dd>
               </div>
               <div>
-                <dt className="text-xs text-muted-foreground">Escaneo dudoso</dt>
+                <dt className="text-xs text-muted-foreground">{w.lowQuality}</dt>
                 <dd
                   className={
                     ocr.low_quality_pages > 0
@@ -129,10 +133,10 @@ export function OcrQualityChart({
                   content={
                     <ChartTooltipContent
                       hideIndicator
-                      labelFormatter={(_, p) => `Confianza ${p?.[0]?.payload?.label ?? ""}`}
+                      labelFormatter={(_, p) => w.confidence(p?.[0]?.payload?.label ?? "")}
                       formatter={(value) => (
                         <div className="flex w-full items-center justify-between gap-4">
-                          <span className="text-muted-foreground">Páginas</span>
+                          <span className="text-muted-foreground">{w.pagesLabel}</span>
                           <span className="figure font-medium">{integer(Number(value))}</span>
                         </div>
                       )}

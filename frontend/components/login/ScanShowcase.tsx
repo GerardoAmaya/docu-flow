@@ -16,6 +16,7 @@ import { motion, useReducedMotion } from "motion/react";
 import { Check, ScanLine, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 const CYCLE_MS = 9500;
@@ -24,8 +25,7 @@ const BEAM_DURATION = 2.6;
 const REVIEW_AT = 5.6;
 
 interface Field {
-  key: string;
-  label: string;
+  key: "vendor" | "nit" | "date" | "tax" | "total";
   value: string;
   confidence: number;
   // Caja sobre la factura, en % del papel.
@@ -35,35 +35,30 @@ interface Field {
 const FIELDS: Field[] = [
   {
     key: "vendor",
-    label: "Proveedor",
     value: "Café de Altura, S.A.",
     confidence: 0.98,
     box: { top: 9, left: 22, width: 56, height: 8 },
   },
   {
     key: "nit",
-    label: "NIT",
     value: "0614-120389-102-4",
     confidence: 0.61,
     box: { top: 20, left: 8, width: 50, height: 6.5 },
   },
   {
     key: "date",
-    label: "Fecha",
     value: "02/07/2026",
     confidence: 0.95,
     box: { top: 20, left: 64, width: 28, height: 6.5 },
   },
   {
     key: "tax",
-    label: "IVA",
     value: "USD 401.50",
     confidence: 0.93,
     box: { top: 73, left: 56, width: 36, height: 6.5 },
   },
   {
     key: "total",
-    label: "Total",
     value: "USD 3,490.00",
     confidence: 0.97,
     box: { top: 83, left: 50, width: 42, height: 8.5 },
@@ -104,6 +99,7 @@ type Size = "md" | "lg";
 export function ScanShowcase({ className, size = "md" }: { className?: string; size?: Size }) {
   const still = useReducedMotion() ?? false;
   const [cycle, setCycle] = useState(0);
+  const { t } = useI18n();
 
   useEffect(() => {
     if (still) return;
@@ -113,7 +109,7 @@ export function ScanShowcase({ className, size = "md" }: { className?: string; s
 
   return (
     <div
-      aria-label="Ejemplo de cómo DocuFlow lee una factura"
+      aria-label={t.showcase.aria}
       role="img"
       className={cn(
         "relative grid grid-cols-[1.05fr_1fr] items-center",
@@ -128,6 +124,7 @@ export function ScanShowcase({ className, size = "md" }: { className?: string; s
 }
 
 function Paper({ still }: { still: boolean }) {
+  const { t } = useI18n();
   return (
     <div className="relative aspect-[3/4] w-full overflow-hidden rounded-xl border bg-card shadow-[0_30px_60px_-30px_color-mix(in_oklab,var(--primary)_45%,transparent)]">
       {/* La factura: barras que se leen como texto sin serlo, en las mismas
@@ -164,7 +161,7 @@ function Paper({ still }: { still: boolean }) {
 
       <span className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-full border bg-background/80 px-2 py-0.5 text-[10px] font-medium text-muted-foreground backdrop-blur">
         <ScanLine className="size-3" />
-        Ejemplo
+        {t.showcase.example}
       </span>
     </div>
   );
@@ -208,9 +205,10 @@ function Extracted({ still, size }: { still: boolean; size: Size }) {
 function ExtractedRow({ field, still, size }: { field: Field; still: boolean; size: Size }) {
   const lg = size === "lg";
   const doubtful = field.confidence < THRESHOLD;
-  const t = reachAt(field.box.top) + 0.25;
+  const at = reachAt(field.box.top) + 0.25;
   // El campo dudoso termina verificado: lo confirmo una persona.
   const [reviewed, setReviewed] = useState(still && doubtful);
+  const { t } = useI18n();
 
   useEffect(() => {
     if (still || !doubtful) return;
@@ -224,7 +222,7 @@ function ExtractedRow({ field, still, size }: { field: Field; still: boolean; si
     <motion.li
       initial={still ? false : { opacity: 0, x: -14, filter: "blur(4px)" }}
       animate={{ opacity: 1, x: 0, filter: "blur(0px)" }}
-      transition={still ? { duration: 0 } : { delay: t, duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+      transition={still ? { duration: 0 } : { delay: at, duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
       className={cn(
         "relative rounded-lg border bg-card/80 shadow-sm backdrop-blur transition-colors duration-500",
         lg ? "rounded-xl px-4 py-3" : "px-3 py-2",
@@ -239,7 +237,7 @@ function ExtractedRow({ field, still, size }: { field: Field; still: boolean; si
             lg ? "text-[11px]" : "text-[10px]",
           )}
         >
-          {field.label}
+          {t.showcase.fields[field.key]}
         </span>
         <span
           className={cn(
@@ -268,7 +266,7 @@ function ExtractedRow({ field, still, size }: { field: Field; still: boolean; si
             )}
           >
             {reviewed ? <Check className="size-3" /> : <TriangleAlert className="size-3" />}
-            {reviewed ? "Verificado" : "Revisar"}
+            {reviewed ? t.showcase.verified : t.showcase.review}
           </motion.span>
         )}
       </div>
@@ -277,7 +275,7 @@ function ExtractedRow({ field, still, size }: { field: Field; still: boolean; si
           initial={still ? false : { width: 0 }}
           animate={{ width: `${doubtful && reviewed ? 100 : pct}%` }}
           transition={
-            still ? { duration: 0 } : { delay: reviewed ? 0 : t + 0.1, duration: 0.7, ease: "easeOut" }
+            still ? { duration: 0 } : { delay: reviewed ? 0 : at + 0.1, duration: 0.7, ease: "easeOut" }
           }
           className={cn(
             "h-full rounded-full",

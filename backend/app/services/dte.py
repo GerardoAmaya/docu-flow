@@ -49,6 +49,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
+from app.core.i18n import tr
 from app.services import categories
 
 # Un DTE pesa pocos KB; con firma y sello no llega ni a 100.
@@ -78,21 +79,31 @@ _SELLO_KEYS = ("selloRecibido", "selloRecepcion", "sello")
 _JWS = re.compile(r"^[A-Za-z0-9_-]+\.([A-Za-z0-9_-]+)\.[A-Za-z0-9_-]*$")
 
 # Tipos que se leen pero todavia no se aceptan al subir, con el motivo.
-REJECTED_TYPES: dict[str, str] = {
+REJECTED_TYPES: dict[str, tuple[str, str]] = {
     "05": (
         "Las notas de crédito todavía no se pueden subir: restarían del gasto y "
-        "DocuFlow aún no las descuenta."
+        "DocuFlow aún no las descuenta.",
+        "Credit notes can't be uploaded yet: they would subtract from spending and "
+        "DocuFlow doesn't deduct them yet.",
     ),
 }
 
-NOT_A_DTE = "Ese JSON no parece una factura electrónica de Hacienda."
+
+def rejected_reason(tipo_dte: str) -> str:
+    return tr(*REJECTED_TYPES[tipo_dte])
 
 
 class NotADte(ValueError):
     """El archivo no es un DTE reconocible."""
 
-    def __init__(self, message: str = NOT_A_DTE):
-        super().__init__(message)
+    def __init__(self, message: str | None = None):
+        super().__init__(
+            message
+            or tr(
+                "Ese JSON no parece una factura electrónica de Hacienda.",
+                "That JSON doesn't look like an electronic invoice from Hacienda.",
+            )
+        )
 
 
 @dataclass
@@ -219,7 +230,12 @@ def find_sello(payload) -> str | None:
 def load_payload(raw: bytes):
     """Bytes del archivo -> JSON (dict) o texto JWS. NotADte si no se puede."""
     if len(raw) > MAX_JSON_BYTES:
-        raise NotADte("El JSON pesa más de 1 MB; una factura electrónica pesa unos KB.")
+        raise NotADte(
+            tr(
+                "El JSON pesa más de 1 MB; una factura electrónica pesa unos KB.",
+                "The JSON is over 1 MB; an electronic invoice is a few KB.",
+            )
+        )
     text = raw.decode("utf-8-sig", errors="replace").strip()
     if _JWS.match(text):
         return text

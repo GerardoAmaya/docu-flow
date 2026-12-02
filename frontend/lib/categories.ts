@@ -40,37 +40,50 @@ export interface CategoryMeta {
   color: string;
 }
 
-export const CATEGORIES: CategoryMeta[] = [
-  { key: "alimentos", label: "Alimentos y supermercado", icon: ShoppingCart, color: "var(--cat-alimentos)" },
-  { key: "combustible", label: "Combustible y transporte", icon: Fuel, color: "var(--cat-combustible)" },
-  { key: "servicios", label: "Servicios básicos", icon: PlugZap, color: "var(--cat-servicios)" },
-  { key: "salud", label: "Salud y farmacia", icon: HeartPulse, color: "var(--cat-salud)" },
-  { key: "oficina", label: "Oficina y papelería", icon: Paperclip, color: "var(--cat-oficina)" },
-  { key: "mantenimiento", label: "Ferretería y mantenimiento", icon: Wrench, color: "var(--cat-mantenimiento)" },
-  { key: "tecnologia", label: "Tecnología", icon: Laptop, color: "var(--cat-tecnologia)" },
-  { key: "restaurantes", label: "Restaurantes y café", icon: UtensilsCrossed, color: "var(--cat-restaurantes)" },
-  { key: "profesionales", label: "Servicios profesionales", icon: Briefcase, color: "var(--cat-profesionales)" },
-  { key: "hogar", label: "Hogar y tiendas", icon: Sofa, color: "var(--cat-hogar)" },
-  { key: "otros", label: "Otros", icon: Shapes, color: "var(--cat-otros)" },
+type CategoryStyle = Omit<CategoryMeta, "label">;
+
+// El nombre de cada una esta en el diccionario (`t.categories`), por idioma.
+const STYLES: CategoryStyle[] = [
+  { key: "alimentos", icon: ShoppingCart, color: "var(--cat-alimentos)" },
+  { key: "combustible", icon: Fuel, color: "var(--cat-combustible)" },
+  { key: "servicios", icon: PlugZap, color: "var(--cat-servicios)" },
+  { key: "salud", icon: HeartPulse, color: "var(--cat-salud)" },
+  { key: "oficina", icon: Paperclip, color: "var(--cat-oficina)" },
+  { key: "mantenimiento", icon: Wrench, color: "var(--cat-mantenimiento)" },
+  { key: "tecnologia", icon: Laptop, color: "var(--cat-tecnologia)" },
+  { key: "restaurantes", icon: UtensilsCrossed, color: "var(--cat-restaurantes)" },
+  { key: "profesionales", icon: Briefcase, color: "var(--cat-profesionales)" },
+  { key: "hogar", icon: Sofa, color: "var(--cat-hogar)" },
+  { key: "otros", icon: Shapes, color: "var(--cat-otros)" },
 ];
 
-const UNCATEGORIZED_META: CategoryMeta = {
+const UNCATEGORIZED_STYLE: CategoryStyle = {
   key: UNCATEGORIZED,
-  label: "Sin clasificar",
   icon: CircleDashed,
   color: "var(--cat-sin-categoria)",
 };
 
-const BY_KEY = new Map(CATEGORIES.map((c) => [c.key, c]));
+const BY_KEY = new Map(STYLES.map((c) => [c.key, c]));
+
+/** Nombres de categoria por clave, en el idioma actual (`t.categories`). */
+export type CategoryNames = Record<string, string>;
+
+export function categoryList(names: CategoryNames): CategoryMeta[] {
+  return STYLES.map((c) => ({ ...c, label: names[c.key] ?? c.key }));
+}
 
 /**
- * Como se ve una categoria. Una clave que el cliente no conoce (el servidor
- * agrego una nueva) no rompe nada: se muestra con la etiqueta que mande la
- * API y el aspecto de "Otros".
+ * Como se ve una categoria. El nombre sale del diccionario: la API lo manda en
+ * espanol, y solo se usa para una clave que el cliente no conoce (el servidor
+ * agrego una nueva), que se muestra con el aspecto de "Otros".
  */
-export function categoryMeta(key: string | null | undefined, label?: string | null): CategoryMeta {
-  if (!key || key === UNCATEGORIZED) return UNCATEGORIZED_META;
+export function categoryMeta(
+  key: string | null | undefined,
+  names: CategoryNames,
+  serverLabel?: string | null,
+): CategoryMeta {
+  if (!key || key === UNCATEGORIZED) return { ...UNCATEGORIZED_STYLE, label: names[UNCATEGORIZED] };
   const known = BY_KEY.get(key);
-  if (known) return known;
-  return { ...BY_KEY.get("otros")!, key, label: label ?? key };
+  if (known) return { ...known, label: names[key] ?? serverLabel ?? key };
+  return { ...BY_KEY.get("otros")!, key, label: serverLabel ?? key };
 }

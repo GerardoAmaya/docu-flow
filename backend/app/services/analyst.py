@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 
 from app.core import progress
 from app.core.config import settings
+from app.core.i18n import tr
 from app.core.scope import Scope
 from app.services import categories
 from app.services.language import language_instruction
@@ -207,15 +208,20 @@ def _tools() -> list[dict]:
     ]
 
 
-# Lo que la interfaz muestra mientras corre cada herramienta.
+# Lo que la interfaz muestra mientras corre cada herramienta (es, en).
 TOOL_LABELS = {
-    "resumen": "Sumando las facturas",
-    "totales_por_mes": "Agrupando por mes",
-    "totales_por_proveedor": "Agrupando por proveedor",
-    "totales_por_categoria": "Agrupando por categoría",
-    "buscar_facturas": "Buscando facturas",
-    "estado_revision": "Revisando pendientes",
+    "resumen": ("Sumando las facturas", "Adding up the invoices"),
+    "totales_por_mes": ("Agrupando por mes", "Grouping by month"),
+    "totales_por_proveedor": ("Agrupando por proveedor", "Grouping by vendor"),
+    "totales_por_categoria": ("Agrupando por categoría", "Grouping by category"),
+    "buscar_facturas": ("Buscando facturas", "Searching invoices"),
+    "estado_revision": ("Revisando pendientes", "Checking what's pending"),
 }
+
+
+def tool_label(name: str) -> str:
+    labels = TOOL_LABELS.get(name)
+    return tr(*labels) if labels else name
 
 
 # Nombres para el usuario, no de columna: sin esto el modelo traduce
@@ -593,19 +599,24 @@ def _remember(result: AnalystAnswer, name: str, data: dict) -> None:
 def _mock_answer(queries: Queries, question: str) -> AnalystAnswer:
     """Sin modelo (MOCK_LLM): una respuesta armada con las mismas consultas."""
     result = AnalystAnswer(question=question, answer="")
-    progress.report("tool", name="totales_por_mes", label=TOOL_LABELS["totales_por_mes"])
+    progress.report("tool", name="totales_por_mes", label=tool_label("totales_por_mes"))
     monthly = queries.run("totales_por_mes", {})
-    result.steps.append({"name": "totales_por_mes", "label": TOOL_LABELS["totales_por_mes"]})
+    result.steps.append({"name": "totales_por_mes", "label": tool_label("totales_por_mes")})
     _remember(result, "totales_por_mes", monthly)
     months = monthly["months"]
     if months:
         top = max(months, key=lambda m: m["total_sum"])
-        result.answer = (
+        result.answer = tr(
             f"Modo de prueba: el mes más alto fue **{top['month']}**, con "
-            f"USD {top['total_sum']:,.2f} en {top['invoice_count']} facturas."
+            f"USD {top['total_sum']:,.2f} en {top['invoice_count']} facturas.",
+            f"Test mode: the highest month was **{top['month']}**, with "
+            f"USD {top['total_sum']:,.2f} across {top['invoice_count']} invoices.",
         )
     else:
-        result.answer = "Modo de prueba: todavía no hay facturas con fecha."
+        result.answer = tr(
+            "Modo de prueba: todavía no hay facturas con fecha.",
+            "Test mode: there are no dated invoices yet.",
+        )
     return result
 
 
@@ -655,7 +666,9 @@ def answer(
             messages=messages,
         )
         if message.stop_reason == "refusal":
-            result.answer = "No puedo responder esa pregunta."
+            result.answer = tr(
+                "No puedo responder esa pregunta.", "I can't answer that question."
+            )
             return result
 
         if message.stop_reason != "tool_use":
@@ -676,7 +689,7 @@ def answer(
         for block in message.content:
             if block.type != "tool_use":
                 continue
-            label = TOOL_LABELS.get(block.name, block.name)
+            label = tool_label(block.name)
             progress.report("tool", name=block.name, label=label)
             result.steps.append({"name": block.name, "label": label})
             try:
@@ -704,7 +717,8 @@ def answer(
         progress.report("answering")
 
     log.warning("el analista agoto sus vueltas: %r", question[:120])
-    result.answer = (
-        "No logré llegar a una respuesta clara. Prueba a preguntarlo de forma más concreta."
+    result.answer = tr(
+        "No logré llegar a una respuesta clara. Prueba a preguntarlo de forma más concreta.",
+        "I couldn't reach a clear answer. Try asking it more specifically.",
     )
     return result

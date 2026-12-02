@@ -23,6 +23,10 @@ Solo se suma la moneda principal. Mezclar dólares con colones daría un
 total que no significa nada; las facturas en otra moneda se listan igual y
 el resumen avisa cuántas quedaron fuera.
 
+El libro sale en el idioma de la interfaz (app/core/i18n.py): hojas,
+encabezados, estados y categorias en ingles si la cookie lo pide. Los
+datos de cada factura (proveedor, numero...) quedan como se leyeron.
+
 XlsxWriter y no openpyxl: escribe en un solo paso, sin cargar el libro en
 memoria, y sus gráficos y formatos condicionales son más completos.
 """
@@ -42,6 +46,7 @@ from sqlalchemy.orm import Session
 from xlsxwriter.utility import xl_col_to_name, xl_rowcol_to_cell
 
 from app.core.config import settings
+from app.core.i18n import current, tr
 from app.core.scope import Scope
 from app.models import Document, ExtractedField, Invoice, User
 from app.services import categories
@@ -63,26 +68,150 @@ GRIS = "#6B7080"
 LINEA = "#E3E1DA"
 FUENTE = "Calibri"
 
+# Estado del documento -> estado del Excel. La etiqueta sale de Labels.
 STATUS = {
-    "pending": "En cola",
-    "ocr_running": "Leyendo",
-    "extracting": "Leyendo",
-    "embedding": "Leyendo",
-    "needs_review": "Por revisar",
-    "completed": "Verificada",
-    "failed": "No se pudo leer",
+    "pending": "queued",
+    "ocr_running": "reading",
+    "extracting": "reading",
+    "embedding": "reading",
+    "needs_review": "review",
+    "completed": "verified",
+    "failed": "failed",
 }
+# El orden es el de la dona.
 STATUS_COLOR = {
-    "Verificada": VERIFICADO,
-    "Por revisar": RESALTADOR,
-    "Leyendo": COBALTO,
-    "En cola": "#9AA3C7",
-    "No se pudo leer": ROJO,
+    "verified": VERIFICADO,
+    "review": RESALTADOR,
+    "reading": COBALTO,
+    "queued": "#9AA3C7",
+    "failed": ROJO,
 }
 
 MESES = (
     "enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre"
 ).split()
+MONTHS = (
+    "January February March April May June July August September October November December"
+).split()
+
+# Columnas de la hoja Facturas: clave interna -> encabezado en cada idioma.
+# Las formulas buscan por la clave; lo que se escribe es el encabezado.
+_COLUMNS = {
+    "date": ("Fecha", "Date"),
+    "number": ("N.º de factura", "Invoice number"),
+    "vendor": ("Proveedor", "Vendor"),
+    "category": ("Categoría", "Category"),
+    "vendor_tax_id": ("NIT proveedor", "Vendor tax ID (NIT)"),
+    "buyer": ("Cliente", "Customer"),
+    "buyer_tax_id": ("NIT cliente", "Customer tax ID (NIT)"),
+    "currency": ("Moneda", "Currency"),
+    "subtotal": ("Subtotal", "Subtotal"),
+    "tax": ("IVA", "VAT"),
+    "total": ("Total", "Total"),
+    "status": ("Estado", "Status"),
+    "pending": ("Campos por revisar", "Fields to review"),
+    "due": ("Vence", "Due date"),
+    "read_name": ("Nombre leído", "Name as read"),
+    "file": ("Archivo", "File"),
+    "uploaded": ("Subida", "Uploaded"),
+    "owner": ("Dueño", "Owner"),
+    "description": ("Descripción", "Description"),
+    "quantity": ("Cantidad", "Quantity"),
+    "unit_price": ("Precio unitario", "Unit price"),
+    "amount": ("Importe", "Amount"),
+}
+
+# Igual que frontend/lib/i18n/en.ts (seccion categories).
+CATEGORIES_EN = {
+    "alimentos": "Groceries",
+    "combustible": "Fuel and transport",
+    "servicios": "Utilities",
+    "salud": "Health and pharmacy",
+    "oficina": "Office and stationery",
+    "mantenimiento": "Hardware and maintenance",
+    "tecnologia": "Technology",
+    "restaurantes": "Restaurants and cafés",
+    "profesionales": "Professional services",
+    "hogar": "Home and retail",
+    "otros": "Other",
+    categories.UNCLASSIFIED: "Uncategorized",
+}
+
+
+def _months_format(code: str) -> str:
+    """Formato de fecha con nombre de mes. Sin marca de idioma Excel usa el
+    del programa que abre el archivo; en el libro en ingles se fija ingles
+    ([$-409] = en-US) para que no diga "ene 26" en un reporte en ingles."""
+    return f"[$-409]{code}" if current() == "en" else code
+
+
+@dataclass(frozen=True)
+class Labels:
+    """Los textos de los que dependen formulas y graficos, en un solo idioma.
+
+    Una formula que compara contra "Por revisar" o apunta a la hoja Facturas
+    devuelve 0 en silencio si la celda o la hoja se escribieron en otro
+    idioma: todo eso sale de aqui, elegido una vez por libro."""
+
+    lang: str
+    summary: str
+    invoices: str
+    by_month: str
+    by_vendor: str
+    by_category: str
+    lines: str
+    status: dict[str, str]
+    unclassified: str
+
+    def col(self, key: str) -> str:
+        es, en = _COLUMNS[key]
+        return en if self.lang == "en" else es
+
+    def category(self, key: str) -> str:
+        if self.lang == "en":
+            return CATEGORIES_EN.get(key) or key
+        return categories.label(key) or key
+
+
+ES = Labels(
+    lang="es",
+    summary="Resumen",
+    invoices="Facturas",
+    by_month="Por mes",
+    by_vendor="Por proveedor",
+    by_category="Por categoría",
+    lines="Detalle",
+    status={
+        "queued": "En cola",
+        "reading": "Leyendo",
+        "review": "Por revisar",
+        "verified": "Verificada",
+        "failed": "No se pudo leer",
+    },
+    unclassified=categories.UNCLASSIFIED_LABEL,
+)
+EN = Labels(
+    lang="en",
+    summary="Summary",
+    invoices="Invoices",
+    by_month="By month",
+    by_vendor="By vendor",
+    by_category="By category",
+    lines="Line items",
+    status={
+        "queued": "Queued",
+        "reading": "Reading",
+        "review": "To review",
+        "verified": "Verified",
+        "failed": "Couldn't read",
+    },
+    unclassified=CATEGORIES_EN[categories.UNCLASSIFIED],
+)
+
+
+def _labels() -> Labels:
+    return EN if current() == "en" else ES
+
 
 TOP_VENDORS_CHART = 8
 TOP_CATEGORIES_CHART = 8
@@ -95,7 +224,7 @@ _WILDCARDS = set("*?~")
 class Row:
     document_id: uuid.UUID
     filename: str
-    status: str
+    status: str  # el del documento: "completed", "needs_review"...
     uploaded_at: datetime
     owner: str | None
     pending_fields: int
@@ -116,16 +245,20 @@ class Row:
     line_items: list[dict] = field(default_factory=list)
 
     @property
+    def state(self) -> str:
+        """Clave de STATUS_COLOR: "verified", "review"..."""
+        return STATUS.get(self.status, self.status)
+
+    @property
     def vendor(self) -> str | None:
         return self.vendor_canonical or self.vendor_name
 
-    @property
-    def category_label(self) -> str | None:
+    def category_label(self, labels: Labels) -> str | None:
         """Nombre de la categoria; "Sin clasificar" si hay factura sin categoria."""
         if self.category:
-            return categories.label(self.category) or self.category
+            return labels.category(self.category)
         if self.vendor_name or self.total is not None:
-            return categories.UNCLASSIFIED_LABEL
+            return labels.unclassified
         return None
 
 
@@ -166,7 +299,7 @@ def load_rows(db: Session, scope: Scope, *, with_owner: bool) -> list[Row]:
         row = Row(
             document_id=document.id,
             filename=document.filename,
-            status=STATUS.get(document.status.value, document.status.value),
+            status=document.status.value,
             uploaded_at=document.uploaded_at,
             owner=(owner_name or owner_email) if with_owner else None,
             pending_fields=int(n or 0),
@@ -200,15 +333,24 @@ def _main_currency(rows: list[Row]) -> str:
     return counts.most_common(1)[0][0] if counts else "USD"
 
 
-def _fecha_larga(d: date) -> str:
+def _fecha_larga(d: date, lang: str) -> str:
+    if lang == "en":
+        return f"{MONTHS[d.month - 1]} {d.day}, {d.year}"
     return f"{d.day} de {MESES[d.month - 1]} de {d.year}"
+
+
+def _n(count: int, noun: str) -> str:
+    """Cantidad y sustantivo en ingles: "1 invoice", "3 invoices"."""
+    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
 
 
 def _short(text: str, n: int) -> str:
     return text if len(text) <= n else text[: n - 1].rstrip(" ,.") + "…"
 
 
-def _mes(d: date) -> str:
+def _mes(d: date, lang: str) -> str:
+    if lang == "en":
+        return f"{MONTHS[d.month - 1][:3]} {d.year}"
     return f"{MESES[d.month - 1].capitalize()} {d.year}"
 
 
@@ -243,7 +385,7 @@ class Formats:
         self.card_note_hl = f(**card_hl, font_size=9, font_color=ATENCION_TINTA, valign="top")
 
         self.date = f(num_format="dd/mm/yyyy", align="left")
-        self.month = f(num_format="mmmm yyyy", align="left")
+        self.month = f(num_format=_months_format("mmmm yyyy"), align="left")
         self.money = f(num_format="#,##0.00")
         self.money_cur = f(num_format=money)
         self.int = f(num_format="#,##0", align="center")
@@ -284,13 +426,13 @@ class Formats:
 
 
 def _table_style_columns(
-    columns: list[tuple[str, int, object]], header_fmt, total_fn=None
+    columns: list[tuple[str, int, object]], header_fmt, labels: Labels, total_fn=None
 ) -> list[dict]:
     out = []
-    for header, _width, fmt in columns:
-        col = {"header": header, "format": fmt, "header_format": header_fmt}
+    for key, _width, fmt in columns:
+        col = {"header": labels.col(key), "format": fmt, "header_format": header_fmt}
         if total_fn:
-            col.update(total_fn(header))
+            col.update(total_fn(key))
         out.append(col)
     return out
 
@@ -303,28 +445,29 @@ def build_workbook(
     today: date | None = None,
 ) -> bytes:
     today = today or datetime.now(UTC).date()
+    labels = _labels()
     currency = _main_currency(rows)
     buffer = io.BytesIO()
     wb = xlsxwriter.Workbook(buffer, {"in_memory": True, "strings_to_urls": False})
     wb.set_properties(
         {
-            "title": "Reporte de facturas",
-            "subject": "Facturas leídas por DocuFlow",
+            "title": tr("Reporte de facturas", "Invoice report"),
+            "subject": tr("Facturas leídas por DocuFlow", "Invoices read by DocuFlow"),
             "author": "DocuFlow",
             "company": "DocuFlow",
-            "comments": f"Generado el {_fecha_larga(today)}",
+            "comments": tr("Generado el ", "Generated on ") + _fecha_larga(today, labels.lang),
         }
     )
     fmt = Formats(wb, currency)
 
     # El orden de creacion es el orden de las pestañas.
-    ws_summary = wb.add_worksheet("Resumen")
-    ws_invoices = wb.add_worksheet("Facturas")
-    ws_months = wb.add_worksheet("Por mes")
-    ws_vendors = wb.add_worksheet("Por proveedor")
-    ws_categories = wb.add_worksheet("Por categoría")
+    ws_summary = wb.add_worksheet(labels.summary)
+    ws_invoices = wb.add_worksheet(labels.invoices)
+    ws_months = wb.add_worksheet(labels.by_month)
+    ws_vendors = wb.add_worksheet(labels.by_vendor)
+    ws_categories = wb.add_worksheet(labels.by_category)
     has_lines = any(r.line_items for r in rows)
-    ws_lines = wb.add_worksheet("Detalle") if has_lines else None
+    ws_lines = wb.add_worksheet(labels.lines) if has_lines else None
 
     ws_summary.set_tab_color(COBALTO)
     ws_invoices.set_tab_color(TINTA)
@@ -332,12 +475,12 @@ def build_workbook(
         if ws is not None:
             ws.set_tab_color(RESALTADOR)
 
-    refs = _write_invoices(ws_invoices, rows, fmt, currency, with_owner)
+    refs = _write_invoices(ws_invoices, rows, fmt, currency, with_owner, labels)
     months = _write_months(ws_months, rows, fmt, currency, refs)
     vendors = _write_vendors(ws_vendors, rows, fmt, currency, refs)
     cats = _write_categories(ws_categories, rows, fmt, currency, refs)
     if ws_lines is not None:
-        _write_lines(ws_lines, rows, fmt)
+        _write_lines(ws_lines, rows, fmt, labels)
     _write_summary(
         wb,
         ws_summary,
@@ -362,39 +505,41 @@ class InvoiceRefs:
 
     first: int  # fila de Excel (1-based) del primer dato
     last: int
-    col: dict[str, str]
+    col: dict[str, str]  # clave de _COLUMNS -> letra de la columna
+    labels: Labels
 
-    def rng(self, name: str) -> str:
-        c = self.col[name]
-        return f"Facturas!${c}${self.first}:${c}${self.last}"
+    def rng(self, key: str) -> str:
+        c = self.col[key]
+        return f"{self.labels.invoices}!${c}${self.first}:${c}${self.last}"
 
 
 def _write_invoices(
-    ws, rows: list[Row], fmt: Formats, currency: str, with_owner: bool
+    ws, rows: list[Row], fmt: Formats, currency: str, with_owner: bool, labels: Labels
 ) -> InvoiceRefs:
+    # (clave, ancho, formato); el encabezado sale de labels.col(clave).
     columns: list[tuple[str, int, object]] = [
-        ("Fecha", 12, fmt.date),
-        ("N.º de factura", 20, fmt.text),
-        ("Proveedor", 32, fmt.text),
-        ("Categoría", 24, fmt.text),
-        ("NIT proveedor", 18, fmt.text),
-        ("Cliente", 26, fmt.text),
-        ("NIT cliente", 18, fmt.text),
-        ("Moneda", 9, fmt.center),
-        ("Subtotal", 13, fmt.money),
-        ("IVA", 12, fmt.money),
-        ("Total", 14, fmt.money),
-        ("Estado", 15, fmt.text),
-        ("Campos por revisar", 11, fmt.int),
-        ("Vence", 12, fmt.date),
-        ("Nombre leído", 32, fmt.muted),
-        ("Archivo", 34, fmt.text),
-        ("Subida", 12, fmt.date),
+        ("date", 12, fmt.date),
+        ("number", 20, fmt.text),
+        ("vendor", 32, fmt.text),
+        ("category", 24, fmt.text),
+        ("vendor_tax_id", 18, fmt.text),
+        ("buyer", 26, fmt.text),
+        ("buyer_tax_id", 18, fmt.text),
+        ("currency", 9, fmt.center),
+        ("subtotal", 13, fmt.money),
+        ("tax", 12, fmt.money),
+        ("total", 14, fmt.money),
+        ("status", 15, fmt.text),
+        ("pending", 11, fmt.int),
+        ("due", 12, fmt.date),
+        ("read_name", 32, fmt.muted),
+        ("file", 34, fmt.text),
+        ("uploaded", 12, fmt.date),
     ]
     if with_owner:
-        columns.append(("Dueño", 22, fmt.text))
-    names = [c[0] for c in columns]
-    col = {n: xl_col_to_name(i) for i, n in enumerate(names)}
+        columns.append(("owner", 22, fmt.text))
+    keys = [c[0] for c in columns]
+    col = {k: xl_col_to_name(i) for i, k in enumerate(keys)}
 
     header_row = 0
     first = header_row + 1  # 0-based
@@ -406,32 +551,37 @@ def _write_invoices(
 
     for r_i, r in enumerate(rows, start=first):
         values = {
-            "Fecha": r.issue_date,
-            "N.º de factura": r.invoice_number,
-            "Proveedor": r.vendor,
-            "Categoría": r.category_label,
-            "NIT proveedor": r.vendor_tax_id,
-            "Cliente": r.buyer_name,
-            "NIT cliente": r.buyer_tax_id,
-            "Moneda": r.currency,
-            "Subtotal": r.subtotal,
-            "IVA": r.tax_amount,
-            "Total": r.total,
-            "Estado": r.status,
-            "Campos por revisar": r.pending_fields or None,
-            "Vence": r.due_date,
-            "Nombre leído": r.vendor_name,
-            "Subida": r.uploaded_at.date() if r.uploaded_at else None,
-            "Dueño": r.owner,
+            "date": r.issue_date,
+            "number": r.invoice_number,
+            "vendor": r.vendor,
+            "category": r.category_label(labels),
+            "vendor_tax_id": r.vendor_tax_id,
+            "buyer": r.buyer_name,
+            "buyer_tax_id": r.buyer_tax_id,
+            "currency": r.currency,
+            "subtotal": r.subtotal,
+            "tax": r.tax_amount,
+            "total": r.total,
+            "status": labels.status.get(r.state, r.state),
+            "pending": r.pending_fields or None,
+            "due": r.due_date,
+            "read_name": r.vendor_name,
+            "uploaded": r.uploaded_at.date() if r.uploaded_at else None,
+            "owner": r.owner,
         }
-        for c_i, (name, _w, cell_fmt) in enumerate(columns):
-            if name == "Archivo":
+        for c_i, (key, _w, cell_fmt) in enumerate(columns):
+            if key == "file":
                 url = f"{settings.frontend_url.rstrip('/')}/documents/{r.document_id}"
                 ws.write_url(
-                    r_i, c_i, url, fmt.link, string=r.filename[:250], tip="Abrir en DocuFlow"
+                    r_i,
+                    c_i,
+                    url,
+                    fmt.link,
+                    string=r.filename[:250],
+                    tip=tr("Abrir en DocuFlow", "Open in DocuFlow"),
                 )
                 continue
-            value = values[name]
+            value = values[key]
             if value is None:
                 ws.write_blank(r_i, c_i, None, cell_fmt)
             elif isinstance(value, date):
@@ -443,18 +593,18 @@ def _write_invoices(
 
     last = first + max(len(rows), 1) - 1
     sums = {
-        name: sum(getattr(r, attr) or 0 for r in rows)
-        for name, attr in (("Subtotal", "subtotal"), ("IVA", "tax_amount"), ("Total", "total"))
+        key: sum(getattr(r, attr) or 0 for r in rows)
+        for key, attr in (("subtotal", "subtotal"), ("tax", "tax_amount"), ("total", "total"))
     }
 
-    def total_for(header: str) -> dict:
-        if header == "Fecha":
+    def total_for(key: str) -> dict:
+        if key == "date":
             return {"total_string": "Total"}
-        if header == "N.º de factura":
+        if key == "number":
             return {"total_function": "count", "total_value": len(rows)}
-        if header in sums and single_currency:
-            return {"total_function": "sum", "total_value": sums[header]}
-        if header == "Campos por revisar":
+        if key in sums and single_currency:
+            return {"total_function": "sum", "total_value": sums[key]}
+        if key == "pending":
             return {
                 "total_function": "sum",
                 "total_value": sum(r.pending_fields for r in rows),
@@ -467,26 +617,27 @@ def _write_invoices(
         last + 1,
         len(columns) - 1,
         {
-            "name": "Facturas",
+            "name": labels.invoices,
             "style": "Table Style Medium 2",
             "total_row": True,
-            "columns": _table_style_columns(columns, fmt.header, total_for),
+            "columns": _table_style_columns(columns, fmt.header, labels, total_for),
             "autofilter": True,
         },
     )
 
-    status_col = names.index("Estado")
+    status_col = keys.index("status")
     data = (first, status_col, last, status_col)
-    for text, f in (
-        ("Verificada", fmt.st_ok),
-        ("Por revisar", fmt.st_review),
-        ("No se pudo leer", fmt.st_fail),
-        ("Leyendo", fmt.st_busy),
+    for state, f in (
+        ("verified", fmt.st_ok),
+        ("review", fmt.st_review),
+        ("failed", fmt.st_fail),
+        ("reading", fmt.st_busy),
     ):
+        text = labels.status[state]
         ws.conditional_format(
             *data, {"type": "cell", "criteria": "==", "value": f'"{text}"', "format": f}
         )
-    pend = names.index("Campos por revisar")
+    pend = keys.index("pending")
     ws.conditional_format(
         first,
         pend,
@@ -494,7 +645,7 @@ def _write_invoices(
         pend,
         {"type": "cell", "criteria": ">", "value": 0, "format": fmt.pending_cell},
     )
-    total_col = names.index("Total")
+    total_col = keys.index("total")
     ws.conditional_format(
         first,
         total_col,
@@ -513,13 +664,17 @@ def _write_invoices(
     ws.set_landscape()
     ws.fit_to_pages(1, 0)
     ws.repeat_rows(0)
-    ws.set_footer("&L&8DocuFlow&R&8Página &P de &N")
+    ws.set_footer(tr("&L&8DocuFlow&R&8Página &P de &N", "&L&8DocuFlow&R&8Page &P of &N"))
     if not single_currency:
         ws.write_comment(
             xl_rowcol_to_cell(header_row, total_col),
-            "Hay facturas en varias monedas: la fila de total no las suma juntas.",
+            tr(
+                "Hay facturas en varias monedas: la fila de total no las suma juntas.",
+                "There are invoices in several currencies: the total row doesn't add "
+                "them together.",
+            ),
         )
-    return InvoiceRefs(first=first + 1, last=last + 1, col=col)
+    return InvoiceRefs(first=first + 1, last=last + 1, col=col, labels=labels)
 
 
 def _criteria_ok(name: str) -> bool:
@@ -539,11 +694,16 @@ def _write_months(
     """Totales por mes en la moneda principal, sin saltarse meses vacios:
     un mes en cero es un dato, y el grafico tiene que mostrar el hueco."""
     ws.hide_gridlines(2)
-    ws.write(0, 0, "Gasto por mes", fmt.title)
+    labels = refs.labels
+    ws.write(0, 0, tr("Gasto por mes", "Spending by month"), fmt.title)
     ws.write(
         1,
         0,
-        f"Facturas con fecha, en {currency}. Se recalcula si editas la hoja Facturas.",
+        tr(
+            f"Facturas con fecha, en {currency}. Se recalcula si editas la hoja Facturas.",
+            f"Dated invoices, in {currency}. Recalculates if you edit the "
+            f"{labels.invoices} sheet.",
+        ),
         fmt.subtitle,
     )
 
@@ -559,7 +719,14 @@ def _write_months(
             months.append(cur)
             cur = date(cur.year + cur.month // 12, cur.month % 12 + 1, 1)
 
-    headers = ["Mes", "Facturas", "Subtotal", "IVA", "Total", "vs. mes anterior"]
+    headers = [
+        tr("Mes", "Month"),
+        tr("Facturas", "Invoices"),
+        labels.col("subtotal"),
+        labels.col("tax"),
+        labels.col("total"),
+        tr("vs. mes anterior", "vs. previous month"),
+    ]
     widths = [18, 11, 15, 14, 16, 17]
     for i, w in enumerate(widths):
         ws.set_column(i, i, w)
@@ -571,8 +738,8 @@ def _write_months(
     def sumifs(target: str, row_excel: int) -> str:
         a = f"$A{row_excel}"
         return (
-            f"SUMIFS({refs.rng(target)},{refs.rng('Moneda')},{cur_crit},"
-            f'{refs.rng("Fecha")},">="&{a},{refs.rng("Fecha")},"<"&EDATE({a},1))'
+            f"SUMIFS({refs.rng(target)},{refs.rng('currency')},{cur_crit},"
+            f'{refs.rng("date")},">="&{a},{refs.rng("date")},"<"&EDATE({a},1))'
         )
 
     for i, m in enumerate(months):
@@ -588,14 +755,14 @@ def _write_months(
         ws.write_formula(
             r0,
             1,
-            f'=COUNTIFS({refs.rng("Moneda")},{cur_crit},{refs.rng("Fecha")},">="&$A{rx},'
-            f'{refs.rng("Fecha")},"<"&EDATE($A{rx},1),{refs.rng("Total")},"<>")',
+            f'=COUNTIFS({refs.rng("currency")},{cur_crit},{refs.rng("date")},">="&$A{rx},'
+            f'{refs.rng("date")},"<"&EDATE($A{rx},1),{refs.rng("total")},"<>")',
             fmt.int,
             count,
         )
-        ws.write_formula(r0, 2, "=" + sumifs("Subtotal", rx), fmt.money, sub)
-        ws.write_formula(r0, 3, "=" + sumifs("IVA", rx), fmt.money, tax)
-        ws.write_formula(r0, 4, "=" + sumifs("Total", rx), fmt.money, tot)
+        ws.write_formula(r0, 2, "=" + sumifs("subtotal", rx), fmt.money, sub)
+        ws.write_formula(r0, 3, "=" + sumifs("tax", rx), fmt.money, tax)
+        ws.write_formula(r0, 4, "=" + sumifs("total", rx), fmt.money, tot)
         if i == 0:
             ws.write_blank(r0, 5, None, fmt.delta)
         else:
@@ -617,20 +784,24 @@ def _write_months(
             last + 1,
             len(headers) - 1,
             {
-                "name": "PorMes",
+                "name": tr("PorMes", "ByMonth"),
                 "style": "Table Style Light 9",
                 "total_row": True,
                 "columns": [
-                    {"header": "Mes", "total_string": "Total", "header_format": fmt.header},
                     {
-                        "header": "Facturas",
+                        "header": headers[0],
+                        "total_string": "Total",
+                        "header_format": fmt.header,
+                    },
+                    {
+                        "header": headers[1],
                         "header_format": fmt.header,
                         "total_function": "sum",
                         "total_value": sum(v[1] for v in values),
                         "format": fmt.int,
                     },
                     {
-                        "header": "Subtotal",
+                        "header": headers[2],
                         "header_format": fmt.header,
                         "total_function": "sum",
                         "format": fmt.money,
@@ -639,7 +810,7 @@ def _write_months(
                         ),
                     },
                     {
-                        "header": "IVA",
+                        "header": headers[3],
                         "header_format": fmt.header,
                         "total_function": "sum",
                         "format": fmt.money,
@@ -648,14 +819,14 @@ def _write_months(
                         ),
                     },
                     {
-                        "header": "Total",
+                        "header": headers[4],
                         "header_format": fmt.header,
                         "total_function": "sum",
                         "format": fmt.money,
                         "total_value": sum(v[2] for v in values),
                     },
                     {
-                        "header": "vs. mes anterior",
+                        "header": headers[5],
                         "header_format": fmt.header,
                         "format": fmt.delta,
                     },
@@ -683,7 +854,15 @@ def _write_months(
         ws.freeze_panes(header_row + 1, 0)
         ws.fit_to_pages(1, 0)
     else:
-        ws.write(header_row, 0, "Todavía no hay facturas con fecha y total.", fmt.muted)
+        ws.write(
+            header_row,
+            0,
+            tr(
+                "Todavía no hay facturas con fecha y total.",
+                "There are no invoices with a date and total yet.",
+            ),
+            fmt.muted,
+        )
     return MonthSummary(first=first, last=last, values=values)
 
 
@@ -694,17 +873,20 @@ class VendorSummary:
     values: list[tuple[str, int, float]]
 
 
+def _sorted_note(currency: str, labels: Labels) -> str:
+    return tr(
+        f"En {currency}, de mayor a menor. Se recalcula si editas la hoja Facturas.",
+        f"In {currency}, highest first. Recalculates if you edit the {labels.invoices} sheet.",
+    )
+
+
 def _write_vendors(
     ws, rows: list[Row], fmt: Formats, currency: str, refs: InvoiceRefs
 ) -> VendorSummary:
     ws.hide_gridlines(2)
-    ws.write(0, 0, "Gasto por proveedor", fmt.title)
-    ws.write(
-        1,
-        0,
-        f"En {currency}, de mayor a menor. Se recalcula si editas la hoja Facturas.",
-        fmt.subtitle,
-    )
+    labels = refs.labels
+    ws.write(0, 0, tr("Gasto por proveedor", "Spending by vendor"), fmt.title)
+    ws.write(1, 0, _sorted_note(currency, labels), fmt.subtitle)
 
     # Por el nombre unificado y sin distinguir mayusculas, como compara
     # SUMIFS. Se muestra la forma mas comun del nombre.
@@ -716,13 +898,13 @@ def _write_vendors(
     ordered = sorted(groups.values(), key=lambda g: sum(r.total or 0 for r in g), reverse=True)
 
     headers = [
-        "Proveedor",
-        "NIT",
-        "Facturas",
-        "Total",
-        "% del gasto",
-        "Promedio",
-        "Última factura",
+        labels.col("vendor"),
+        tr("NIT", "Tax ID (NIT)"),
+        tr("Facturas", "Invoices"),
+        labels.col("total"),
+        tr("% del gasto", "% of spending"),
+        tr("Promedio", "Average"),
+        tr("Última factura", "Latest invoice"),
     ]
     widths = [36, 18, 11, 16, 13, 14, 16]
     for i, w in enumerate(widths):
@@ -748,14 +930,14 @@ def _write_vendors(
             ws.write_formula(
                 r0,
                 2,
-                f'=COUNTIFS({refs.rng("Proveedor")},"="&$A{rx},{refs.rng("Moneda")},{cur_crit},{refs.rng("Total")},"<>")',
+                f'=COUNTIFS({refs.rng("vendor")},"="&$A{rx},{refs.rng("currency")},{cur_crit},{refs.rng("total")},"<>")',
                 fmt.int,
                 count,
             )
             ws.write_formula(
                 r0,
                 3,
-                f'=SUMIFS({refs.rng("Total")},{refs.rng("Proveedor")},"="&$A{rx},{refs.rng("Moneda")},{cur_crit})',
+                f'=SUMIFS({refs.rng("total")},{refs.rng("vendor")},"="&$A{rx},{refs.rng("currency")},{cur_crit})',
                 fmt.money,
                 total,
             )
@@ -786,34 +968,34 @@ def _write_vendors(
             last + 1,
             len(headers) - 1,
             {
-                "name": "PorProveedor",
+                "name": tr("PorProveedor", "ByVendor"),
                 "style": "Table Style Light 9",
                 "total_row": True,
                 "columns": [
                     {
-                        "header": "Proveedor",
+                        "header": headers[0],
                         "total_string": "Total",
                         "header_format": fmt.header,
                     },
-                    {"header": "NIT", "header_format": fmt.header},
+                    {"header": headers[1], "header_format": fmt.header},
                     {
-                        "header": "Facturas",
+                        "header": headers[2],
                         "header_format": fmt.header,
                         "total_function": "sum",
                         "format": fmt.int,
                         "total_value": sum(v[1] for v in values),
                     },
                     {
-                        "header": "Total",
+                        "header": headers[3],
                         "header_format": fmt.header,
                         "total_function": "sum",
                         "format": fmt.money,
                         "total_value": grand,
                     },
-                    {"header": "% del gasto", "header_format": fmt.header, "format": fmt.pct},
-                    {"header": "Promedio", "header_format": fmt.header, "format": fmt.money},
+                    {"header": headers[4], "header_format": fmt.header, "format": fmt.pct},
+                    {"header": headers[5], "header_format": fmt.header, "format": fmt.money},
                     {
-                        "header": "Última factura",
+                        "header": headers[6],
                         "header_format": fmt.header,
                         "format": fmt.date,
                     },
@@ -842,7 +1024,15 @@ def _write_vendors(
         ws.freeze_panes(header_row + 1, 1)
         ws.fit_to_pages(1, 0)
     else:
-        ws.write(header_row, 0, "Todavía no hay facturas con proveedor y total.", fmt.muted)
+        ws.write(
+            header_row,
+            0,
+            tr(
+                "Todavía no hay facturas con proveedor y total.",
+                "There are no invoices with a vendor and total yet.",
+            ),
+            fmt.muted,
+        )
     return VendorSummary(first=first, last=last, values=values)
 
 
@@ -859,17 +1049,13 @@ def _write_categories(
     ws, rows: list[Row], fmt: Formats, currency: str, refs: InvoiceRefs
 ) -> CategorySummary:
     ws.hide_gridlines(2)
-    ws.write(0, 0, "Gasto por categoría", fmt.title)
-    ws.write(
-        1,
-        0,
-        f"En {currency}, de mayor a menor. Se recalcula si editas la hoja Facturas.",
-        fmt.subtitle,
-    )
+    labels = refs.labels
+    ws.write(0, 0, tr("Gasto por categoría", "Spending by category"), fmt.title)
+    ws.write(1, 0, _sorted_note(currency, labels), fmt.subtitle)
 
     groups: dict[str, list[Row]] = defaultdict(list)
     for r in rows:
-        label = r.category_label
+        label = r.category_label(labels)
         if label and r.total is not None and (r.currency or currency) == currency:
             groups[label].append(r)
     grand = sum(r.total or 0 for g in groups.values() for r in g)
@@ -877,13 +1063,19 @@ def _write_categories(
     ordered = sorted(
         groups.items(),
         key=lambda kv: (
-            kv[0] == categories.UNCLASSIFIED_LABEL,
+            kv[0] == labels.unclassified,
             -sum(r.total or 0 for r in kv[1]),
             kv[0],
         ),
     )
 
-    headers = ["Categoría", "Facturas", "Total", "% del gasto", "Promedio"]
+    headers = [
+        labels.col("category"),
+        tr("Facturas", "Invoices"),
+        labels.col("total"),
+        tr("% del gasto", "% of spending"),
+        tr("Promedio", "Average"),
+    ]
     widths = [30, 11, 16, 13, 14]
     for i, w in enumerate(widths):
         ws.set_column(i, i, w)
@@ -903,14 +1095,14 @@ def _write_categories(
         ws.write_formula(
             r0,
             1,
-            f'=COUNTIFS({refs.rng("Categoría")},"="&$A{rx},{refs.rng("Moneda")},{cur_crit},{refs.rng("Total")},"<>")',
+            f'=COUNTIFS({refs.rng("category")},"="&$A{rx},{refs.rng("currency")},{cur_crit},{refs.rng("total")},"<>")',
             fmt.int,
             count,
         )
         ws.write_formula(
             r0,
             2,
-            f'=SUMIFS({refs.rng("Total")},{refs.rng("Categoría")},"="&$A{rx},{refs.rng("Moneda")},{cur_crit})',
+            f'=SUMIFS({refs.rng("total")},{refs.rng("category")},"="&$A{rx},{refs.rng("currency")},{cur_crit})',
             fmt.money,
             total,
         )
@@ -933,31 +1125,31 @@ def _write_categories(
             last + 1,
             len(headers) - 1,
             {
-                "name": "PorCategoria",
+                "name": tr("PorCategoria", "ByCategory"),
                 "style": "Table Style Light 9",
                 "total_row": True,
                 "columns": [
                     {
-                        "header": "Categoría",
+                        "header": headers[0],
                         "total_string": "Total",
                         "header_format": fmt.header,
                     },
                     {
-                        "header": "Facturas",
+                        "header": headers[1],
                         "header_format": fmt.header,
                         "total_function": "sum",
                         "format": fmt.int,
                         "total_value": sum(v[1] for v in values),
                     },
                     {
-                        "header": "Total",
+                        "header": headers[2],
                         "header_format": fmt.header,
                         "total_function": "sum",
                         "format": fmt.money,
                         "total_value": grand,
                     },
-                    {"header": "% del gasto", "header_format": fmt.header, "format": fmt.pct},
-                    {"header": "Promedio", "header_format": fmt.header, "format": fmt.money},
+                    {"header": headers[3], "header_format": fmt.header, "format": fmt.pct},
+                    {"header": headers[4], "header_format": fmt.header, "format": fmt.money},
                 ],
             },
         )
@@ -983,21 +1175,28 @@ def _write_categories(
         ws.freeze_panes(header_row + 1, 1)
         ws.fit_to_pages(1, 0)
     else:
-        ws.write(header_row, 0, "Todavía no hay facturas con total.", fmt.muted)
-    classified = any(name != categories.UNCLASSIFIED_LABEL for name, _c, _t in values)
+        ws.write(
+            header_row,
+            0,
+            tr(
+                "Todavía no hay facturas con total.", "There are no invoices with a total yet."
+            ),
+            fmt.muted,
+        )
+    classified = any(name != labels.unclassified for name, _c, _t in values)
     return CategorySummary(first=first, last=last, values=values, classified=classified)
 
 
-def _write_lines(ws, rows: list[Row], fmt: Formats) -> None:
+def _write_lines(ws, rows: list[Row], fmt: Formats, labels: Labels) -> None:
     columns = [
-        ("Fecha", 12, fmt.date),
-        ("Proveedor", 30, fmt.text),
-        ("N.º de factura", 18, fmt.text),
-        ("Descripción", 48, fmt.wrap),
-        ("Cantidad", 10, fmt.int),
-        ("Precio unitario", 15, fmt.money),
-        ("Importe", 14, fmt.money),
-        ("Moneda", 9, fmt.center),
+        ("date", 12, fmt.date),
+        ("vendor", 30, fmt.text),
+        ("number", 18, fmt.text),
+        ("description", 48, fmt.wrap),
+        ("quantity", 10, fmt.int),
+        ("unit_price", 15, fmt.money),
+        ("amount", 14, fmt.money),
+        ("currency", 9, fmt.center),
     ]
     for i, (_h, w, _f) in enumerate(columns):
         ws.set_column(i, i, w)
@@ -1031,23 +1230,23 @@ def _write_lines(ws, rows: list[Row], fmt: Formats) -> None:
         r0,
         len(columns) - 1,
         {
-            "name": "Detalle",
+            "name": tr("Detalle", "LineItems"),
             "style": "Table Style Medium 2",
             "total_row": True,
             "columns": [
                 {
-                    "header": h,
+                    "header": labels.col(key),
                     "format": f,
                     "header_format": fmt.header,
                     **(
                         {"total_string": "Total"}
-                        if h == "Fecha"
+                        if key == "date"
                         else {"total_function": "sum", "total_value": amount_total}
-                        if h == "Importe"
+                        if key == "amount"
                         else {}
                     ),
                 }
-                for h, _w, f in columns
+                for key, _w, f in columns
             ],
         },
     )
@@ -1084,13 +1283,15 @@ def _write_summary(
     owner_label: str,
     today: date,
 ) -> None:
+    labels = refs.labels
+    lang = labels.lang
     ws.hide_gridlines(2)
     ws.set_column(0, 0, 2)
     ws.set_column(1, 12, 11.5)
     ws.set_column(13, 13, 2)
 
     ws.set_row(1, 34)
-    ws.merge_range(1, 1, 1, 12, "Reporte de facturas", fmt.title)
+    ws.merge_range(1, 1, 1, 12, tr("Reporte de facturas", "Invoice report"), fmt.title)
     with_total = [
         r for r in rows if r.total is not None and (r.currency or currency) == currency
     ]
@@ -1099,8 +1300,12 @@ def _write_summary(
         1,
         2,
         12,
-        f"{owner_label} · {len(rows)} {'documento' if len(rows) == 1 else 'documentos'} · "
-        f"generado por DocuFlow el {_fecha_larga(today)}",
+        tr(
+            f"{owner_label} · {len(rows)} {'documento' if len(rows) == 1 else 'documentos'} · "
+            f"generado por DocuFlow el {_fecha_larga(today, lang)}",
+            f"{owner_label} · {len(rows)} {'document' if len(rows) == 1 else 'documents'} · "
+            f"generated by DocuFlow on {_fecha_larga(today, lang)}",
+        ),
         fmt.subtitle,
     )
     # Subrayado amarillo bajo el titulo: el marcatextos de la marca.
@@ -1109,9 +1314,9 @@ def _write_summary(
 
     total = sum(r.total or 0 for r in with_total)
     tax = sum(r.tax_amount or 0 for r in with_total)
-    pending_docs = sum(1 for r in rows if r.status == "Por revisar")
-    money_rng = refs.rng("Total")
-    cur_rng = refs.rng("Moneda")
+    pending_docs = sum(1 for r in rows if r.state == "review")
+    money_rng = refs.rng("total")
+    cur_rng = refs.rng("currency")
     crit = f'"{currency}"'
 
     top_month = max(months.values, key=lambda v: v[2]) if months.values else None
@@ -1144,37 +1349,45 @@ def _write_summary(
 
     card(
         1,
-        "Gasto total",
+        tr("Gasto total", "Total spending"),
         total,
         fmt.card_value,
-        f"{len(with_total)} facturas con total",
+        tr(
+            f"{len(with_total)} facturas con total",
+            f"{_n(len(with_total), 'invoice')} with a total",
+        ),
         f"=SUMIFS({money_rng},{cur_rng},{crit})",
     )
     card(
         4,
-        "IVA pagado",
+        tr("IVA pagado", "VAT paid"),
         tax,
         fmt.card_value,
-        f"{(tax / total):.1%} del gasto" if total else "Sin datos de IVA",
-        f"=SUMIFS({refs.rng('IVA')},{cur_rng},{crit})",
+        tr(f"{(tax / total):.1%} del gasto", f"{(tax / total):.1%} of spending")
+        if total
+        else tr("Sin datos de IVA", "No VAT data"),
+        f"=SUMIFS({refs.rng('tax')},{cur_rng},{crit})",
     )
     card(
         7,
-        "Promedio por factura",
+        tr("Promedio por factura", "Average per invoice"),
         total / len(with_total) if with_total else 0,
         fmt.card_value,
-        f"Mayor: {currency} {max((r.total or 0) for r in with_total):,.2f}"
+        tr("Mayor: ", "Highest: ")
+        + f"{currency} {max((r.total or 0) for r in with_total):,.2f}"
         if with_total
         else "—",
         f"=IFERROR(AVERAGEIFS({money_rng},{cur_rng},{crit}),0)",
     )
     card(
         10,
-        "Por revisar",
+        labels.status["review"],
         pending_docs,
         fmt.card_int_hl if pending_docs else fmt.card_int,
-        "Facturas con datos dudosos" if pending_docs else "Todo verificado",
-        f'=COUNTIF({refs.rng("Estado")},"Por revisar")',
+        tr("Facturas con datos dudosos", "Invoices with doubtful data")
+        if pending_docs
+        else tr("Todo verificado", "All verified"),
+        f'=COUNTIF({refs.rng("status")},"{labels.status["review"]}")',
         hl=bool(pending_docs),
     )
 
@@ -1185,44 +1398,56 @@ def _write_summary(
     ws.set_row(cards_row + 2, 22)
     card(
         1,
-        "Mes más alto",
-        _mes(top_month[0]) if top_month else "—",
+        tr("Mes más alto", "Highest month"),
+        _mes(top_month[0], lang) if top_month else "—",
         fmt.card_text,
-        f"{currency} {top_month[2]:,.2f} en {top_month[1]} facturas"
+        tr(
+            f"{currency} {top_month[2]:,.2f} en {top_month[1]} facturas",
+            f"{currency} {top_month[2]:,.2f} in {_n(top_month[1], 'invoice')}",
+        )
         if top_month
-        else "Sin fechas todavía",
+        else tr("Sin fechas todavía", "No dates yet"),
     )
     card(
         4,
-        "Proveedor principal",
+        tr("Proveedor principal", "Top vendor"),
         (_short(top_vendor[0], 30) if top_vendor else "—"),
         fmt.card_text,
-        f"{currency} {top_vendor[2]:,.2f} · {top_vendor[2] / total:.0%} del gasto"
+        f"{currency} {top_vendor[2]:,.2f} · {top_vendor[2] / total:.0%} "
+        + tr("del gasto", "of spending")
         if top_vendor and total
         else "—",
     )
     dated = [r.issue_date for r in rows if r.issue_date]
     card(
         7,
-        "Periodo",
-        f"{_mes(min(dated))} – {_mes(max(dated))}" if dated else "—",
+        tr("Periodo", "Period"),
+        f"{_mes(min(dated), lang)} – {_mes(max(dated), lang)}" if dated else "—",
         fmt.card_text,
-        f"{len(months.values)} meses" if dated else "Sin fechas todavía",
+        tr(f"{len(months.values)} meses", f"{_n(len(months.values), 'month')}")
+        if dated
+        else tr("Sin fechas todavía", "No dates yet"),
     )
-    card(10, "Proveedores", len(vendors.values), fmt.card_int, "distintos")
+    card(
+        10,
+        tr("Proveedores", "Vendors"),
+        len(vendors.values),
+        fmt.card_int,
+        tr("distintos", "distinct"),
+    )
 
     # Graficos. Tamaños en pixeles; cada columna mide ~85 px con ancho 11.5.
     width = 12 * 85
     row = 13
-    ws.merge_range(row, 1, row, 12, "Gasto por mes", fmt.section)
+    ws.merge_range(row, 1, row, 12, tr("Gasto por mes", "Spending by month"), fmt.section)
     if months.values:
         chart = wb.add_chart({"type": "column"})
         peak = max(range(len(months.values)), key=lambda i: months.values[i][2])
         chart.add_series(
             {
                 "name": f"Total ({currency})",
-                "categories": ["Por mes", months.first, 0, months.last, 0],
-                "values": ["Por mes", months.first, 4, months.last, 4],
+                "categories": [labels.by_month, months.first, 0, months.last, 0],
+                "values": [labels.by_month, months.first, 4, months.last, 4],
                 "fill": {"color": COBALTO},
                 "border": {"none": True},
                 "gap": 60,
@@ -1240,7 +1465,7 @@ def _write_summary(
         _style_chart(chart, currency)
         chart.set_x_axis(
             {
-                "num_format": "mmm yy",
+                "num_format": _months_format("mmm yy"),
                 "date_axis": False,
                 "num_font": {"color": GRIS, "size": 9},
                 "line": {"color": LINEA},
@@ -1253,19 +1478,27 @@ def _write_summary(
             row + 1, 1, chart, {"x_offset": 0, "y_offset": 8, "object_position": 1}
         )
     else:
-        ws.write(row + 1, 1, "Aparece cuando haya facturas con fecha y total.", fmt.muted)
+        ws.write(
+            row + 1,
+            1,
+            tr(
+                "Aparece cuando haya facturas con fecha y total.",
+                "Shows up once there are invoices with a date and total.",
+            ),
+            fmt.muted,
+        )
 
     row = 32
-    ws.merge_range(row, 1, row, 7, "Principales proveedores", fmt.section)
-    ws.merge_range(row, 8, row, 12, "Estado de revisión", fmt.section)
+    ws.merge_range(row, 1, row, 7, tr("Principales proveedores", "Top vendors"), fmt.section)
+    ws.merge_range(row, 8, row, 12, tr("Estado de revisión", "Review status"), fmt.section)
     if vendors.values:
         n = min(TOP_VENDORS_CHART, len(vendors.values))
         bar = wb.add_chart({"type": "bar"})
         bar.add_series(
             {
                 "name": f"Total ({currency})",
-                "categories": ["Por proveedor", vendors.first, 0, vendors.first + n - 1, 0],
-                "values": ["Por proveedor", vendors.first, 3, vendors.first + n - 1, 3],
+                "categories": [labels.by_vendor, vendors.first, 0, vendors.first + n - 1, 0],
+                "values": [labels.by_vendor, vendors.first, 3, vendors.first + n - 1, 3],
                 "fill": {"color": COBALTO},
                 "border": {"none": True},
                 "gap": 50,
@@ -1300,25 +1533,29 @@ def _write_summary(
         bar.set_size({"width": 7 * 85 - 10, "height": 300})
         ws.insert_chart(row + 1, 1, bar, {"y_offset": 8, "object_position": 1})
     else:
-        ws.write(row + 1, 1, "Aparece cuando haya proveedores con total.", fmt.muted)
+        ws.write(
+            row + 1,
+            1,
+            tr(
+                "Aparece cuando haya proveedores con total.",
+                "Shows up once there are vendors with a total.",
+            ),
+            fmt.muted,
+        )
 
     # La dona lee de una tablita propia, a la derecha y fuera de la vista.
-    counts = Counter(r.status for r in rows)
-    order = [
-        s
-        for s in ("Verificada", "Por revisar", "Leyendo", "En cola", "No se pudo leer")
-        if counts.get(s)
-    ]
+    counts = Counter(r.state for r in rows)
+    order = [s for s in STATUS_COLOR if counts.get(s)]
     if order:
         helper_col = 16
-        ws.write(row, helper_col, "Estado", fmt.muted)
-        ws.write(row, helper_col + 1, "Documentos", fmt.muted)
+        ws.write(row, helper_col, labels.col("status"), fmt.muted)
+        ws.write(row, helper_col + 1, tr("Documentos", "Documents"), fmt.muted)
         for i, s in enumerate(order, start=1):
-            ws.write(row + i, helper_col, s, fmt.text)
+            ws.write(row + i, helper_col, labels.status[s], fmt.text)
             ws.write_formula(
                 row + i,
                 helper_col + 1,
-                f"=COUNTIF({refs.rng('Estado')},Q{row + i + 1})",
+                f"=COUNTIF({refs.rng('status')},Q{row + i + 1})",
                 fmt.int,
                 counts[s],
             )
@@ -1326,10 +1563,16 @@ def _write_summary(
         dona = wb.add_chart({"type": "doughnut"})
         dona.add_series(
             {
-                "name": "Estado",
-                "categories": ["Resumen", row + 1, helper_col, row + len(order), helper_col],
+                "name": labels.col("status"),
+                "categories": [
+                    labels.summary,
+                    row + 1,
+                    helper_col,
+                    row + len(order),
+                    helper_col,
+                ],
                 "values": [
-                    "Resumen",
+                    labels.summary,
                     row + 1,
                     helper_col + 1,
                     row + len(order),
@@ -1360,13 +1603,15 @@ def _write_summary(
     row = 51
     if cats.classified:
         n = min(TOP_CATEGORIES_CHART, len(cats.values))
-        ws.merge_range(row, 1, row, 12, "Gasto por categoría", fmt.section)
+        ws.merge_range(
+            row, 1, row, 12, tr("Gasto por categoría", "Spending by category"), fmt.section
+        )
         cat_bar = wb.add_chart({"type": "bar"})
         cat_bar.add_series(
             {
                 "name": f"Total ({currency})",
-                "categories": ["Por categoría", cats.first, 0, cats.first + n - 1, 0],
-                "values": ["Por categoría", cats.first, 2, cats.first + n - 1, 2],
+                "categories": [labels.by_category, cats.first, 0, cats.first + n - 1, 0],
+                "values": [labels.by_category, cats.first, 2, cats.first + n - 1, 2],
                 "fill": {"color": COBALTO},
                 "border": {"none": True},
                 "gap": 45,
@@ -1374,7 +1619,7 @@ def _write_summary(
                     {"fill": {"color": RESALTADOR}, "border": {"color": ATENCION_TINTA}}
                     if i == 0
                     else {"fill": {"color": "#C9CCD6"}, "border": {"none": True}}
-                    if name == categories.UNCLASSIFIED_LABEL
+                    if name == labels.unclassified
                     else None
                     for i, (name, _c, _t) in enumerate(cats.values[:n])
                 ],
@@ -1410,24 +1655,43 @@ def _write_summary(
         row += 2 + (height + 8) // 20 + 1
 
     # Notas al pie.
+    n_other = sum(
+        1 for r in rows if r.total is not None and (r.currency or currency) != currency
+    )
     notes = [
-        "Las cifras del resumen son fórmulas sobre la hoja Facturas: "
-        "si corriges un dato ahí, todo se recalcula.",
-        f"Solo se suman facturas en {currency}. "
-        + (
-            f"{n_other} en otra moneda aparecen en Facturas pero no en los totales."
-            if (
-                n_other := sum(
-                    1
-                    for r in rows
-                    if r.total is not None and (r.currency or currency) != currency
-                )
-            )
-            else "No hay facturas en otras monedas."
+        tr(
+            "Las cifras del resumen son fórmulas sobre la hoja Facturas: "
+            "si corriges un dato ahí, todo se recalcula.",
+            f"The summary figures are formulas over the {labels.invoices} sheet: "
+            "if you fix a value there, everything recalculates.",
         ),
-        "“Por revisar” son facturas con algún dato que la IA no leyó con seguridad. "
-        "Se confirman en DocuFlow.",
-        "En la hoja Facturas, el nombre del archivo abre la factura original en DocuFlow.",
+        tr(
+            f"Solo se suman facturas en {currency}. ",
+            f"Only invoices in {currency} are added up. ",
+        )
+        + (
+            tr(
+                f"{n_other} en otra moneda aparecen en Facturas pero no en los totales.",
+                f"{n_other} in another currency appear in {labels.invoices} "
+                "but not in the totals.",
+            )
+            if n_other
+            else tr(
+                "No hay facturas en otras monedas.",
+                "There are no invoices in other currencies.",
+            )
+        ),
+        tr(
+            "“Por revisar” son facturas con algún dato que la IA no leyó con seguridad. "
+            "Se confirman en DocuFlow.",
+            "“To review” are invoices with some value the AI didn't read with confidence. "
+            "They're confirmed in DocuFlow.",
+        ),
+        tr(
+            "En la hoja Facturas, el nombre del archivo abre la factura original en DocuFlow.",
+            f"In the {labels.invoices} sheet, the file name opens the original invoice "
+            "in DocuFlow.",
+        ),
     ]
     for i, text in enumerate(notes):
         ws.set_row(row + i, 15)

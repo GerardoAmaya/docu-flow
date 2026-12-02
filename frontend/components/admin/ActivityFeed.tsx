@@ -32,6 +32,7 @@ import { UserAvatar } from "@/components/UserAvatar";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { adminApi, type ActivityEvent } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 type Kind = ActivityEvent["kind"];
@@ -56,29 +57,25 @@ const GROUPS: Record<Filter, Kind[] | null> = {
   access: ["login", "authorized"],
 };
 
-const FILTERS: { value: Filter; label: string }[] = [
-  { value: "all", label: "Todo" },
-  { value: "documents", label: "Facturas" },
-  { value: "review", label: "Revisión" },
-  { value: "assistant", label: "Asistente IA" },
-  { value: "access", label: "Accesos" },
-];
+const FILTERS: Filter[] = ["all", "documents", "review", "assistant", "access"];
 
-const time = (iso: string) =>
-  new Date(iso).toLocaleTimeString("es-SV", { hour: "numeric", minute: "2-digit" });
+const time = (iso: string, locale: string) =>
+  new Date(iso).toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
 
-function dayLabel(iso: string): string {
+function dayLabel(iso: string, locale: string, words: { today: string; yesterday: string }): string {
   const d = new Date(iso);
   const today = new Date();
   const yesterday = new Date();
   yesterday.setDate(today.getDate() - 1);
-  if (d.toDateString() === today.toDateString()) return "Hoy";
-  if (d.toDateString() === yesterday.toDateString()) return "Ayer";
-  return d.toLocaleDateString("es-SV", { weekday: "long", day: "numeric", month: "long" });
+  if (d.toDateString() === today.toDateString()) return words.today;
+  if (d.toDateString() === yesterday.toDateString()) return words.yesterday;
+  return d.toLocaleDateString(locale, { weekday: "long", day: "numeric", month: "long" });
 }
 
 export function ActivityFeed() {
   const still = useReducedMotion();
+  const { locale, t } = useI18n();
+  const words = t.admin.activity;
   const [items, setItems] = useState<ActivityEvent[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
@@ -122,27 +119,27 @@ export function ActivityFeed() {
   const days = useMemo(() => {
     const out: { label: string; events: ActivityEvent[] }[] = [];
     for (const e of visible) {
-      const label = dayLabel(e.at);
+      const label = dayLabel(e.at, locale, words);
       const last = out.at(-1);
       if (last?.label === label) last.events.push(e);
       else out.push({ label, events: [e] });
     }
     return out;
-  }, [visible]);
+  }, [visible, locale, words]);
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
-        <div role="tablist" aria-label="Filtrar actividad" className="flex flex-wrap gap-1.5">
+        <div role="tablist" aria-label={words.filterAria} className="flex flex-wrap gap-1.5">
           {FILTERS.map((f) => {
-            const active = filter === f.value;
+            const active = filter === f;
             return (
               <button
-                key={f.value}
+                key={f}
                 type="button"
                 role="tab"
                 aria-selected={active}
-                onClick={() => setFilter(f.value)}
+                onClick={() => setFilter(f)}
                 className={cn(
                   "relative rounded-full px-3 py-1 text-xs font-medium transition-colors",
                   "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
@@ -156,7 +153,7 @@ export function ActivityFeed() {
                     transition={still ? { duration: 0 } : { type: "spring", stiffness: 500, damping: 35 }}
                   />
                 )}
-                <span className="relative">{f.label}</span>
+                <span className="relative">{words.filters[f]}</span>
               </button>
             );
           })}
@@ -169,7 +166,7 @@ export function ActivityFeed() {
           disabled={loading}
         >
           <RefreshCw className={cn("size-3.5", loading && "animate-spin")} aria-hidden />
-          Actualizar
+          {t.admin.refresh}
         </Button>
       </div>
 
@@ -192,8 +189,8 @@ export function ActivityFeed() {
           <span className="flotar grid size-11 place-items-center rounded-2xl bg-primary/10 text-primary">
             <KeyRound className="size-5" aria-hidden />
           </span>
-          <p className="text-sm font-medium">Nada por aquí todavía</p>
-          <p className="text-xs text-muted-foreground">Cuando alguien haga algo, aparece aquí.</p>
+          <p className="text-sm font-medium">{words.emptyTitle}</p>
+          <p className="text-xs text-muted-foreground">{words.emptyHint}</p>
         </div>
       )}
 
@@ -216,9 +213,12 @@ export function ActivityFeed() {
 }
 
 function Row({ event, fresh, still }: { event: ActivityEvent; fresh: boolean; still: boolean }) {
+  const { locale, t } = useI18n();
+  const words = t.admin.activity;
+  const fieldNames: Record<string, string> = t.fields;
   const look = LOOK[event.kind];
   const Icon = look.icon;
-  const name = event.actor.name ?? "Alguien";
+  const name = event.actor.name ?? words.someone;
   const doc = event.filename ? (
     event.document_id ? (
       <Link
@@ -236,42 +236,58 @@ function Row({ event, fresh, still }: { event: ActivityEvent; fresh: boolean; st
   let detail: React.ReactNode = null;
   switch (event.kind) {
     case "login":
-      text = event.actor.role === "demo" ? <>Un visitante entró al demo</> : <><b>{name}</b> entró</>;
+      text = event.actor.role === "demo" ? <>{words.visitor}</> : <><b>{name}</b>{words.loggedIn}</>;
       break;
     case "authorized":
-      text = <><b>{name}</b> quedó autorizado</>;
+      text = <><b>{name}</b>{words.authorized}</>;
       break;
     case "upload":
-      text = <><b>{name}</b> subió {doc}</>;
+      text = <><b>{name}</b>{words.uploaded}{doc}</>;
       break;
     case "processed":
       text =
         event.status === "needs_review" ? (
-          <>{doc} quedó lista, con campos por revisar</>
+          <>{doc}{words.readyReview}</>
         ) : (
-          <>{doc} quedó lista</>
+          <>{doc}{words.ready}</>
         );
       break;
     case "failed":
-      text = <>{doc} no se pudo leer</>;
+      text = <>{doc}{words.failed}</>;
       detail = event.detail;
       break;
     case "corrected":
-      text = <><b>{name}</b> corrigió <i className="not-italic text-foreground">{event.field}</i> en {doc}</>;
+      text = (
+        <>
+          <b>{name}</b>
+          {words.corrected}
+          <i className="not-italic text-foreground">{fieldNames[event.field_name ?? ""] ?? event.field}</i>
+          {words.in}
+          {doc}
+        </>
+      );
       detail = (
         <span className="figure">
-          <span className="line-through decoration-destructive/60">{event.before ?? "vacío"}</span>
+          <span className="line-through decoration-destructive/60">{event.before ?? words.empty}</span>
           {" → "}
           <span className="marcatextos font-medium text-foreground">{event.after}</span>
         </span>
       );
       break;
     case "confirmed":
-      text = <><b>{name}</b> confirmó <i className="not-italic text-foreground">{event.field}</i> en {doc}</>;
+      text = (
+        <>
+          <b>{name}</b>
+          {words.confirmed}
+          <i className="not-italic text-foreground">{fieldNames[event.field_name ?? ""] ?? event.field}</i>
+          {words.in}
+          {doc}
+        </>
+      );
       break;
     case "question":
-      text = <><b>{name}</b> le preguntó al asistente</>;
-      detail = event.failed ? "No se pudo responder" : event.cost_usd > 0 ? `$${event.cost_usd.toFixed(4)}` : null;
+      text = <><b>{name}</b>{words.asked}</>;
+      detail = event.failed ? words.notAnswered : event.cost_usd > 0 ? `$${event.cost_usd.toFixed(4)}` : null;
       break;
   }
 
@@ -305,7 +321,7 @@ function Row({ event, fresh, still }: { event: ActivityEvent; fresh: boolean; st
         />
       )}
       <time dateTime={event.at} className="figure shrink-0 pt-0.5 text-xs text-muted-foreground">
-        {time(event.at)}
+        {time(event.at, locale)}
       </time>
     </motion.li>
   );

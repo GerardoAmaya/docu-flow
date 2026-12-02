@@ -21,6 +21,7 @@ import { useState } from "react";
 
 import { Skeleton } from "@/components/ui/skeleton";
 import type { BBox } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 // Proporcion de la lupa (alto / ancho): una franja, como un renglon.
@@ -62,6 +63,8 @@ export function PageViewer({
   confidence?: number | null;
 }) {
   const still = useReducedMotion();
+  // `t` ya es el tono del recuadro en este componente.
+  const words = useI18n().t.viewer;
   const [ready, setReady] = useState(false);
   const [aspect, setAspect] = useState(1.3); // alto / ancho de la pagina
   const [lensOn, setLensOn] = useState(true);
@@ -154,7 +157,7 @@ export function PageViewer({
                   <span className={cn("rounded-md px-1.5 py-0.5 font-medium", t.chip)}>{label}</span>
                   {value != null && value !== "" && (
                     <span className="min-w-0 truncate text-muted-foreground">
-                      leído: <span className="figure text-foreground">{value}</span>
+                      {words.read} <span className="figure text-foreground">{value}</span>
                     </span>
                   )}
                   {confidence != null && (
@@ -163,13 +166,13 @@ export function PageViewer({
                     </span>
                   )}
                   <span className={cn("flex shrink-0 items-center", confidence == null && "ml-auto")}>
-                    <LensButton label="Alejar" onClick={() => setBoost((b) => clamp(b / 1.4, 0.5, 3))}>
+                    <LensButton label={words.zoomOut} onClick={() => setBoost((b) => clamp(b / 1.4, 0.5, 3))}>
                       <Minus className="size-3" />
                     </LensButton>
                     <span className="figure w-9 text-center text-[11px] text-muted-foreground">
                       {zoom.toFixed(1)}x
                     </span>
-                    <LensButton label="Acercar" onClick={() => setBoost((b) => clamp(b * 1.4, 0.5, 3))}>
+                    <LensButton label={words.zoomIn} onClick={() => setBoost((b) => clamp(b * 1.4, 0.5, 3))}>
                       <Plus className="size-3" />
                     </LensButton>
                   </span>
@@ -216,7 +219,7 @@ export function PageViewer({
               )}
             >
               <Search className="size-3.5" />
-              {lensOn ? "Ocultar lupa" : "Mostrar lupa"}
+              {lensOn ? words.hideLens : words.showLens}
             </button>
           )}
         </div>

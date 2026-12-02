@@ -22,6 +22,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { api, bytes } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
 
 export function DeleteDocument({
@@ -37,20 +38,21 @@ export function DeleteDocument({
   const { refresh } = useSession();
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
+  const { t } = useI18n();
 
   async function remove() {
     setPending(true);
     try {
       const r = await api.deleteDocument(id);
-      toast.success("Factura borrada", {
+      toast.success(t.deleteDoc.done, {
         description: freesQuota
-          ? `${filename} · tienes un lugar más en tu cupo.`
-          : `${filename} · se liberaron ${bytes(r.freed_bytes)}.`,
+          ? t.deleteDoc.doneQuota(filename)
+          : t.deleteDoc.doneBytes(filename, bytes(r.freed_bytes)),
       });
       refresh(); // el cupo de facturas cambio
       router.push("/");
     } catch (err) {
-      toast.error("No se pudo borrar", {
+      toast.error(t.deleteDoc.failed, {
         description: err instanceof Error ? err.message : String(err),
       });
       setPending(false);
@@ -67,7 +69,7 @@ export function DeleteDocument({
         disabled={pending}
       >
         {pending ? <LoaderCircle className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
-        Borrar
+        {t.deleteDoc.button}
       </Button>
       <AlertDialog open={open} onOpenChange={setOpen}>
         <AlertDialogContent>
@@ -75,19 +77,16 @@ export function DeleteDocument({
             <span className="mb-1 flex size-11 items-center justify-center rounded-full bg-destructive/10 text-destructive">
               <Trash2 className="size-5" aria-hidden />
             </span>
-            <AlertDialogTitle>¿Borramos {filename}?</AlertDialogTitle>
+            <AlertDialogTitle>{t.deleteDoc.title(filename)}</AlertDialogTitle>
             <AlertDialogDescription>
-              Se van el archivo, sus páginas, lo extraído y lo corregido, y deja de aparecer en el
-              asistente. No se puede deshacer.
-              {freesQuota
-                ? " Libera un lugar de tu cupo de facturas."
-                : " El gasto que ya generó queda en el historial."}
+              {t.deleteDoc.body}
+              {freesQuota ? t.deleteDoc.freesQuota : t.deleteDoc.keepsHistory}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Mejor no</AlertDialogCancel>
+            <AlertDialogCancel>{t.deleteDoc.cancel}</AlertDialogCancel>
             <AlertDialogAction className="bg-destructive text-white hover:bg-destructive/90" onClick={remove}>
-              Borrar factura
+              {t.deleteDoc.confirm}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

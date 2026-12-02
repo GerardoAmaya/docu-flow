@@ -18,17 +18,13 @@ import {
   type ChartConfig,
 } from "@/components/ui/chart";
 import type { MonthPoint } from "@/lib/dashboard-api";
+import { useI18n } from "@/lib/i18n";
 
 import { ChartCard, ChartEmpty, Segmented } from "./ChartCard";
 import { compactMoney, integer, longMonth, money, shortMonth } from "./format";
 
 type Measure = "total" | "count";
 type Range = "6" | "12" | "all";
-
-const config = {
-  total_sum: { label: "Facturado", color: "var(--primary)" },
-  invoice_count: { label: "Facturas", color: "var(--indigo)" },
-} satisfies ChartConfig;
 
 export function MonthlyChart({
   data,
@@ -42,6 +38,13 @@ export function MonthlyChart({
   className?: string;
 }) {
   const still = useReducedMotion();
+  const { locale, t } = useI18n();
+  const tx = t.dashboard;
+  const m = tx.monthly;
+  const config = {
+    total_sum: { label: tx.billed, color: "var(--primary)" },
+    invoice_count: { label: tx.invoicesLabel, color: "var(--indigo)" },
+  } satisfies ChartConfig;
   const gradient = `monthly-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const [measure, setMeasure] = useState<Measure>("total");
   const [range, setRange] = useState<Range>("12");
@@ -61,32 +64,32 @@ export function MonthlyChart({
 
   return (
     <ChartCard
-      title="Facturado por mes"
+      title={m.title}
       icon={CalendarRange}
       index={index}
       className={className}
-      description="Por fecha de emisión de cada factura, no por cuándo se subió."
+      description={m.description}
       action={
         <div className="flex flex-wrap gap-2">
           <Segmented
-            label="Medida"
+            label={tx.measure}
             layoutId="monthly-measure"
             value={measure}
             onChange={setMeasure}
             options={[
-              { value: "total", label: "Monto" },
-              { value: "count", label: "Facturas" },
+              { value: "total", label: tx.amount },
+              { value: "count", label: tx.invoicesLabel },
             ]}
           />
           <Segmented
-            label="Periodo"
+            label={m.range}
             layoutId="monthly-range"
             value={range}
             onChange={setRange}
             options={[
-              { value: "6", label: "6 m" },
-              { value: "12", label: "12 m" },
-              { value: "all", label: "Todo" },
+              { value: "6", label: m.months(6) },
+              { value: "12", label: m.months(12) },
+              { value: "all", label: m.all },
             ]}
           />
         </div>
@@ -94,10 +97,12 @@ export function MonthlyChart({
       footer={
         best && best.total_sum > 0 ? (
           <>
-            Mes más alto del periodo:{" "}
-            <span className="font-medium text-foreground">{longMonth(best.month)}</span>, con{" "}
-            <span className="figure text-foreground">{money(best.total_sum, currency)}</span> en{" "}
-            {best.invoice_count} {best.invoice_count === 1 ? "factura" : "facturas"}.
+            {m.best.before}
+            <span className="font-medium text-foreground">{longMonth(best.month, locale)}</span>
+            {m.best.with}
+            <span className="figure text-foreground">{money(best.total_sum, currency)}</span>
+            {m.best.in}
+            {best.invoice_count} {tx.invoices(best.invoice_count)}.
           </>
         ) : undefined
       }
@@ -105,8 +110,8 @@ export function MonthlyChart({
       {!hasData ? (
         <ChartEmpty
           icon={CalendarRange}
-          title="Sin facturas con fecha en este periodo"
-          hint="Cuando una factura traiga fecha de emisión, aparecerá en su mes."
+          title={m.emptyTitle}
+          hint={m.emptyHint}
         />
       ) : (
         <ChartContainer config={config} className="aspect-auto h-64 w-full">
@@ -124,14 +129,14 @@ export function MonthlyChart({
               axisLine={false}
               tickMargin={8}
               minTickGap={16}
-              tickFormatter={shortMonth}
+              tickFormatter={(v: string) => shortMonth(v, locale)}
             />
             <YAxis
               tickLine={false}
               axisLine={false}
               width={52}
               allowDecimals={false}
-              tickFormatter={(v: number) => (measure === "total" ? compactMoney(v) : integer(v))}
+              tickFormatter={(v: number) => (measure === "total" ? compactMoney(v, locale) : integer(v))}
             />
             <ChartTooltip
               cursor={{ strokeDasharray: "4 4" }}
@@ -140,22 +145,22 @@ export function MonthlyChart({
                   indicator="line"
                   labelFormatter={(_, payload) => {
                     const month = payload?.[0]?.payload?.month as string | undefined;
-                    return month ? longMonth(month) : "";
+                    return month ? longMonth(month, locale) : "";
                   }}
                   formatter={(value, _name, item) => {
                     const p = item.payload as MonthPoint;
                     return (
                       <div className="flex w-full flex-col gap-1">
                         <div className="flex items-center justify-between gap-4">
-                          <span className="text-muted-foreground">Facturado</span>
+                          <span className="text-muted-foreground">{tx.billed}</span>
                           <span className="figure font-medium">{money(p.total_sum, currency)}</span>
                         </div>
                         <div className="flex items-center justify-between gap-4">
-                          <span className="text-muted-foreground">IVA</span>
+                          <span className="text-muted-foreground">{tx.vat}</span>
                           <span className="figure">{money(p.tax_sum, currency)}</span>
                         </div>
                         <div className="flex items-center justify-between gap-4">
-                          <span className="text-muted-foreground">Facturas</span>
+                          <span className="text-muted-foreground">{tx.invoicesLabel}</span>
                           <span className="figure">{integer(Number(p.invoice_count ?? value))}</span>
                         </div>
                       </div>

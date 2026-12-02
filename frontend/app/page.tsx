@@ -58,7 +58,8 @@ import {
   extraApi,
   handleUnauthorized,
 } from "@/lib/api";
-import { CATEGORIES, categoryMeta, UNCATEGORIZED } from "@/lib/categories";
+import { categoryList, categoryMeta, UNCATEGORIZED } from "@/lib/categories";
+import { useI18n } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
@@ -67,12 +68,13 @@ type Filter = "all" | "review" | "done" | "working" | "failed";
 // Ocho por pagina: cabe sin scroll en una laptop junto con las cifras.
 const PAGE_SIZE = 8;
 
-const FILTERS: { value: Filter; label: string; match: (d: DocumentSummary) => boolean }[] = [
-  { value: "all", label: "Todas", match: () => true },
-  { value: "review", label: "Por revisar", match: (d) => d.status === "needs_review" },
-  { value: "done", label: "Verificadas", match: (d) => d.status === "completed" },
-  { value: "working", label: "En proceso", match: (d) => IN_PROGRESS.has(d.status) },
-  { value: "failed", label: "Fallidas", match: (d) => d.status === "failed" },
+// La etiqueta de cada filtro esta en `t.invoices.filters`, con la misma clave.
+const FILTERS: { value: Filter; match: (d: DocumentSummary) => boolean }[] = [
+  { value: "all", match: () => true },
+  { value: "review", match: (d) => d.status === "needs_review" },
+  { value: "done", match: (d) => d.status === "completed" },
+  { value: "working", match: (d) => IN_PROGRESS.has(d.status) },
+  { value: "failed", match: (d) => d.status === "failed" },
 ];
 
 // Tiene factura extraida (o deberia): solo esas pueden estar "sin clasificar".
@@ -83,6 +85,10 @@ function isInvoice(d: DocumentSummary): boolean {
 export default function HomePage() {
   const { can, profile, isDemo, refresh: refreshSession } = useSession();
   const still = useReducedMotion();
+  const i18n = useI18n();
+  const { t } = i18n;
+  const tx = t.invoices;
+  const up = tx.upload;
   const [documents, setDocuments] = useState<DocumentSummary[]>([]);
   const [queue, setQueue] = useState<ReviewQueueItem[]>([]);
   const [summary, setSummary] = useState<AggregateSummary | null>(null);
@@ -139,32 +145,27 @@ export default function HomePage() {
     const maxBytes = (quota?.max_upload_mb ?? 25) * 1024 * 1024;
     const heavy = picked.filter((f) => f.size > (isJson(f) ? MAX_JSON_BYTES : maxBytes));
     if (heavy.length > 0) {
-      toast.error(
-        heavy.length === 1 ? "Un archivo pesa demasiado" : `${heavy.length} archivos pesan demasiado`,
-        {
-          description: `El máximo es ${quota?.max_upload_mb ?? 25} MB por archivo (1 MB si es JSON): ${heavy
+      toast.error(up.tooHeavy(heavy.length), {
+        description: up.tooHeavyNote(
+          quota?.max_upload_mb ?? 25,
+          heavy
             .slice(0, 3)
             .map((f) => f.name)
-            .join(", ")}`,
-        },
-      );
+            .join(", "),
+        ),
+      });
       picked = picked.filter((f) => !heavy.includes(f));
       if (picked.length === 0) return;
     }
     let files = picked;
     if (quota?.remaining != null && files.length > quota.remaining) {
       files = picked.slice(0, quota.remaining);
-      toast.warning(
-        quota.remaining === 0
-          ? "Ya usaste todo tu cupo de facturas"
-          : `Solo caben ${quota.remaining} más en tu cupo`,
-        {
-          description:
-            quota.remaining === 0
-              ? `Tu cuenta permite ${quota.limit}. Pide más a quien administra DocuFlow.`
-              : `Se suben las primeras ${quota.remaining} de ${picked.length}.`,
-        },
-      );
+      toast.warning(quota.remaining === 0 ? up.quotaFull : up.quotaPartial(quota.remaining), {
+        description:
+          quota.remaining === 0
+            ? up.quotaFullNote(quota.limit)
+            : up.quotaPartialNote(quota.remaining, picked.length),
+      });
       if (files.length === 0) return;
     }
 
@@ -205,28 +206,21 @@ export default function HomePage() {
 
     if (received + duplicates > 0) {
       toast.success(
-        files.length === 1
-          ? duplicates
-            ? "Ya estaba cargada"
-            : "Factura recibida"
-          : `${received} ${received === 1 ? "factura recibida" : "facturas recibidas"}`,
+        files.length === 1 ? (duplicates ? up.already : up.received) : up.receivedMany(received),
         {
           description:
             duplicates && files.length > 1
-              ? `${duplicates} ya existían y no se volvieron a procesar.`
+              ? up.duplicatesNote(duplicates)
               : duplicates
-                ? `${files[0].name} es idéntica a una que ya existe.`
-                : "Entran a la cola: OCR, extracción e índice. La lista se actualiza sola.",
+                ? up.duplicateNote(files[0].name)
+                : up.queuedNote,
         },
       );
     }
     if (failed.length > 0) {
-      toast.error(
-        failed.length === 1
-          ? "Un archivo no se pudo subir"
-          : `${failed.length} archivos no se pudieron subir`,
-        { description: failed.slice(0, 3).join(" · ") },
-      );
+      toast.error(failed.length === 1 ? up.failedOne : up.failedMany(failed.length), {
+        description: failed.slice(0, 3).join(" · "),
+      });
     }
   }
 
@@ -247,21 +241,21 @@ export default function HomePage() {
     // La busqueda tambien encuentra por proveedor y por categoria.
     const haystack = (d: DocumentSummary) =>
       normalize(
-        [d.filename, d.vendor ?? "", d.category ? categoryMeta(d.category).label : ""].join(" "),
+        [d.filename, d.vendor ?? "", d.category ? categoryMeta(d.category, t.categories).label : ""].join(" "),
       );
     const byCategory = (d: DocumentSummary) =>
       category === "all" ||
       (category === UNCATEGORIZED ? isInvoice(d) && !d.category : d.category === category);
     return documents.filter((d) => byStatus(d) && byCategory(d) && (!q || haystack(d).includes(q)));
-  }, [documents, filter, query, category]);
+  }, [documents, filter, query, category, t]);
   // Solo se ofrecen las categorias que aparecen en la lista.
   const present = useMemo(() => {
     const keys = new Set(documents.map((d) => d.category).filter(Boolean));
     return {
-      categories: CATEGORIES.filter((c) => keys.has(c.key)),
+      categories: categoryList(t.categories).filter((c) => keys.has(c.key)),
       uncategorized: documents.some((d) => isInvoice(d) && !d.category),
     };
-  }, [documents]);
+  }, [documents, t]);
   const pageCount = Math.max(1, Math.ceil(matching.length / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount);
   const visible = matching.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
@@ -281,12 +275,11 @@ export default function HomePage() {
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-sm text-muted-foreground">
-            {isDemo ? "Modo demo · solo exploración" : firstName ? `Hola, ${firstName}` : "Hola"}
+            {isDemo ? tx.demoLine : tx.hello(firstName)}
           </p>
-          <h1 className="mt-1 text-3xl font-semibold tracking-[-0.03em] sm:text-4xl">Facturas</h1>
+          <h1 className="mt-1 text-3xl font-semibold tracking-[-0.03em] sm:text-4xl">{tx.title}</h1>
           <p className="mt-2 max-w-xl text-pretty text-muted-foreground">
-            Cada documento se lee, se extrae y se marca lo dudoso para que una persona lo
-            confirme antes de darlo por bueno.
+            {tx.lead}
           </p>
         </div>
         <div className="flex flex-col items-end gap-1.5">
@@ -300,9 +293,9 @@ export default function HomePage() {
           </div>
           {profile?.upload_quota?.limit != null && (
             <p className="figure text-xs text-muted-foreground">
-              {profile.upload_quota.used} de {profile.upload_quota.limit} facturas
+              {tx.quota(profile.upload_quota.used, profile.upload_quota.limit)}
               {profile.upload_quota.max_pages != null &&
-                ` · ${profile.upload_quota.max_pages} págs. y ${profile.upload_quota.max_upload_mb} MB c/u`}
+                tx.quotaLimits(profile.upload_quota.max_pages, profile.upload_quota.max_upload_mb)}
             </p>
           )}
         </div>
@@ -324,7 +317,7 @@ export default function HomePage() {
                 <span className="relative inline-flex size-2 rounded-full bg-resaltador" />
               </span>
               <h2 id="cola" className="text-lg font-semibold tracking-tight">
-                Esperan tu revisión
+                {tx.queueTitle}
               </h2>
               <span className="figure text-sm text-muted-foreground">{queue.length}</span>
             </div>
@@ -348,7 +341,7 @@ export default function HomePage() {
                     <div className="mt-3 flex items-center justify-between gap-3 text-sm">
                       <span className="inline-flex items-center gap-1.5 text-atencion-tinta">
                         <TriangleAlert className="size-3.5" aria-hidden />
-                        {item.pending_fields} {item.pending_fields === 1 ? "campo" : "campos"}
+                        {tx.fieldsCount(item.pending_fields)}
                       </span>
                       <span className="flex items-center gap-2">
                         <ConfidenceBar value={item.lowest_confidence} flagged />
@@ -378,10 +371,10 @@ export default function HomePage() {
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 id="todas" className="text-lg font-semibold tracking-tight">
-            Todos los documentos
+            {tx.allTitle}
           </h2>
           <div className="flex w-full flex-col-reverse gap-2 sm:w-auto sm:flex-row sm:items-center">
-          <div role="tablist" aria-label="Filtrar documentos" className="flex flex-wrap gap-1">
+          <div role="tablist" aria-label={tx.filterAria} className="flex flex-wrap gap-1">
             {FILTERS.map((f) => {
               const count = documents.filter(f.match).length;
               if (f.value !== "all" && count === 0) return null;
@@ -406,7 +399,7 @@ export default function HomePage() {
                     />
                   )}
                   <span className="relative">
-                    {f.label} <span className="opacity-70">{count}</span>
+                    {tx.filters[f.value]} <span className="opacity-70">{count}</span>
                   </span>
                 </button>
               );
@@ -417,16 +410,16 @@ export default function HomePage() {
             <Select value={category} onValueChange={setCategory}>
               <SelectTrigger
                 size="sm"
-                aria-label="Filtrar por categoría"
+                aria-label={tx.categoryAria}
                 className={cn(
                   "h-8 max-w-44 shrink-0 bg-card/70 text-xs",
                   category !== "all" && "border-primary/50 text-foreground",
                 )}
               >
-                <SelectValue placeholder="Categoría" />
+                <SelectValue placeholder={tx.categoryPlaceholder} />
               </SelectTrigger>
               <SelectContent position="popper" align="end" className="w-64">
-                <SelectItem value="all">Todas las categorías</SelectItem>
+                <SelectItem value="all">{tx.allCategories}</SelectItem>
                 <SelectSeparator />
                 {present.categories.map((c) => (
                   <SelectItem key={c.key} value={c.key}>
@@ -437,10 +430,10 @@ export default function HomePage() {
                 {present.uncategorized && (
                   <SelectItem value={UNCATEGORIZED}>
                     {(() => {
-                      const m = categoryMeta(null);
+                      const m = categoryMeta(null, t.categories);
                       return <m.icon className="size-3.5 text-muted-foreground" aria-hidden />;
                     })()}
-                    Sin clasificar
+                    {t.categories[UNCATEGORIZED]}
                   </SelectItem>
                 )}
               </SelectContent>
@@ -455,15 +448,15 @@ export default function HomePage() {
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Archivo o proveedor"
-              aria-label="Buscar documentos por archivo, proveedor o categoría"
+              placeholder={tx.searchPlaceholder}
+              aria-label={tx.searchAria}
               className="h-8 bg-card/70 pr-8 pl-8 text-sm [&::-webkit-search-cancel-button]:hidden"
             />
             {query && (
               <button
                 type="button"
                 onClick={() => setQuery("")}
-                aria-label="Limpiar búsqueda"
+                aria-label={tx.clearSearch}
                 className="absolute top-1/2 right-2 grid size-5 -translate-y-1/2 place-items-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
               >
                 <X className="size-3.5" />
@@ -483,14 +476,14 @@ export default function HomePage() {
           {dragging && (
             <div className="absolute inset-0 z-10 grid place-items-center bg-primary/8 backdrop-blur-sm">
               <p className="inline-flex items-center gap-2 font-medium text-primary">
-                <FileUp className="size-5" /> Suelta las facturas para leerlas
+                <FileUp className="size-5" /> {tx.dropHere}
               </p>
             </div>
           )}
 
           {error && (
             <p role="alert" className="border-b bg-destructive/8 px-4 py-3 text-sm text-destructive">
-              No se pudo cargar la lista. {error}
+              {tx.loadFailed} {error}
             </p>
           )}
 
@@ -542,13 +535,13 @@ export default function HomePage() {
                             <span className="font-medium text-verificado">DTE · </span>
                           ) : (
                             <>
-                              {doc.page_count ?? "—"} {doc.page_count === 1 ? "página" : "páginas"} ·{" "}
+                              {tx.pages(doc.page_count)} ·{" "}
                             </>
                           )}
-                          {ago(doc.uploaded_at)}
+                          {ago(doc.uploaded_at, i18n)}
                           {doc.owner_email && (
                             <span className="ml-1.5 rounded-full bg-[var(--indigo)]/10 px-1.5 py-px text-[var(--indigo)]">
-                              de {doc.owner_email.split("@")[0]}
+                              {tx.owner(doc.owner_email.split("@")[0])}
                             </span>
                           )}
                           </span>
@@ -568,10 +561,8 @@ export default function HomePage() {
               <span className="flotar grid size-11 place-items-center rounded-2xl bg-primary/10 text-primary">
                 <Search className="size-5" aria-hidden />
               </span>
-              <p className="font-medium">Ningún documento coincide</p>
-              <p className="text-sm text-muted-foreground">
-                Prueba con otra parte del nombre o cambia el filtro.
-              </p>
+              <p className="font-medium">{tx.noMatch}</p>
+              <p className="text-sm text-muted-foreground">{tx.noMatchHint}</p>
             </div>
           )}
 
@@ -601,15 +592,16 @@ function Pagination({
   onPage: (p: number) => void;
 }) {
   const still = useReducedMotion();
+  const p = useI18n().t.invoices.pagination;
   const from = (page - 1) * PAGE_SIZE + 1;
   const to = Math.min(page * PAGE_SIZE, total);
   return (
     <nav
-      aria-label="Paginación"
+      aria-label={p.aria}
       className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3"
     >
       <p className="figure text-xs text-muted-foreground">
-        {from}–{to} de {total}
+        {p.range(from, to, total)}
       </p>
       <div className="flex items-center gap-1">
         <Button
@@ -618,7 +610,7 @@ function Pagination({
           className="size-8"
           onClick={() => onPage(page - 1)}
           disabled={page <= 1}
-          aria-label="Página anterior"
+          aria-label={p.prev}
         >
           <ChevronLeft className="size-4" />
         </Button>
@@ -629,7 +621,7 @@ function Pagination({
               key={n}
               type="button"
               onClick={() => onPage(n)}
-              aria-label={`Página ${n}`}
+              aria-label={p.page(n)}
               aria-current={active ? "page" : undefined}
               className={cn(
                 "figure relative grid size-8 place-items-center rounded-lg text-sm transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
@@ -653,7 +645,7 @@ function Pagination({
           className="size-8"
           onClick={() => onPage(page + 1)}
           disabled={page >= pageCount}
-          aria-label="Página siguiente"
+          aria-label={p.next}
         >
           <ChevronRight className="size-4" />
         </Button>
@@ -678,6 +670,7 @@ function UploadButton({
   uploading: { done: number; total: number } | null;
   onPick: (files: File[]) => void;
 }) {
+  const up = useI18n().t.invoices.upload;
   if (!canUpload) {
     // El demo ve el boton pero no puede usarlo, y se le dice por que: subir
     // gasta tokens y mezclaria archivos ajenos en la demo publica.
@@ -689,10 +682,10 @@ function UploadButton({
             className="inline-flex h-10 cursor-not-allowed items-center gap-2 rounded-lg border border-dashed px-4 text-sm text-muted-foreground"
           >
             <Lock className="size-4" aria-hidden />
-            Subir factura
+            {up.locked}
           </span>
         </TooltipTrigger>
-        <TooltipContent>Disponible con una cuenta completa. En el demo solo se explora.</TooltipContent>
+        <TooltipContent>{up.lockedNote}</TooltipContent>
       </Tooltip>
     );
   }
@@ -713,9 +706,9 @@ function UploadButton({
         <FileUp className="size-4" aria-hidden />
         {uploading
           ? uploading.total > 1
-            ? `Subiendo ${Math.min(uploading.done + 1, uploading.total)} de ${uploading.total}…`
-            : "Subiendo…"
-          : "Subir facturas"}
+            ? up.busyMany(Math.min(uploading.done + 1, uploading.total), uploading.total)
+            : up.busy
+          : up.button}
       </label>
     </Button>
   );
@@ -730,6 +723,7 @@ function Stats({
   pendingFields: number;
   loading: boolean;
 }) {
+  const st = useI18n().t.invoices.stats;
   if (loading) {
     return (
       <div className="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -742,26 +736,26 @@ function Stats({
   const incomplete = summary ? summary.invoice_count - summary.invoices_with_total : 0;
   return (
     <dl className="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-      <Stat icon={Receipt} label="Facturas leídas" value={summary?.invoice_count ?? 0} index={0} />
+      <Stat icon={Receipt} label={st.read} value={summary?.invoice_count ?? 0} index={0} />
       <Stat
         icon={Wallet}
-        label="Total facturado"
+        label={st.billed}
         value={summary?.total_sum ?? 0}
         money
         note={
           incomplete > 0 && summary
-            ? `Sobre ${summary.invoices_with_total} de ${summary.invoice_count} con total`
+            ? st.billedNote(summary.invoices_with_total, summary.invoice_count)
             : undefined
         }
         index={1}
       />
-      <Stat icon={Receipt} label="IVA acumulado" value={summary?.tax_sum ?? 0} money index={2} />
+      <Stat icon={Receipt} label={st.tax} value={summary?.tax_sum ?? 0} money index={2} />
       <Stat
         icon={ScanSearch}
-        label="Campos por revisar"
+        label={st.pending}
         value={pendingFields}
         tone={pendingFields > 0 ? "flag" : "ok"}
-        note={pendingFields > 0 ? "Esperan confirmación humana" : "Todo verificado"}
+        note={pendingFields > 0 ? st.pendingNote : st.allVerified}
         index={3}
       />
     </dl>
@@ -828,16 +822,15 @@ function Stat({
 }
 
 function Empty({ canUpload }: { canUpload: boolean }) {
+  const e = useI18n().t.invoices.empty;
   return (
     <div className="flex flex-col items-center gap-3 px-6 py-14 text-center">
       <span className="flotar grid size-12 place-items-center rounded-2xl bg-primary/10 text-primary">
         <FileUp className="size-5" aria-hidden />
       </span>
-      <p className="font-medium">Todavía no hay facturas</p>
+      <p className="font-medium">{e.title}</p>
       <p className="max-w-sm text-sm text-muted-foreground">
-        {canUpload
-          ? "Sube PDFs, escaneos o fotos (varios a la vez), o arrástralos aquí. ¿Factura electrónica? Sube su JSON de Hacienda y queda lista al instante, con datos exactos."
-          : "Cuando una cuenta completa suba facturas, aparecerán aquí."}
+        {canUpload ? e.canUpload : e.cannotUpload}
       </p>
     </div>
   );

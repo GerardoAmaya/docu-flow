@@ -23,6 +23,7 @@ from app.api.chat import enforce_chat_quota
 from app.core import progress
 from app.core.auth import require
 from app.core.db import SessionLocal, get_db
+from app.core.i18n import tr
 from app.core.permissions import Permission
 from app.core.scope import scope_for
 from app.models import User
@@ -86,7 +87,15 @@ def ask(
                 )
             except Exception:
                 log.exception("fallo el analista")
-                events.put({"type": "error", "message": "No se pudo responder la pregunta."})
+                events.put(
+                    {
+                        "type": "error",
+                        "message": tr(
+                            "No se pudo responder la pregunta.",
+                            "The question couldn't be answered.",
+                        ),
+                    }
+                )
             finally:
                 events.put(None)
 

@@ -12,16 +12,18 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { API_URL } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 export function ExportButton({ className, disabled }: { className?: string; disabled?: boolean }) {
   const [busy, setBusy] = useState(false);
+  const { t } = useI18n();
 
   async function download() {
     setBusy(true);
     try {
       const res = await fetch(`${API_URL}/invoices/export.xlsx`, { credentials: "include" });
-      if (!res.ok) throw new Error(res.status === 401 ? "Tu sesión venció." : `Error ${res.status}`);
+      if (!res.ok) throw new Error(res.status === 401 ? t.exportExcel.expired : `Error ${res.status}`);
       const blob = await res.blob();
       const name =
         /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ??
@@ -34,9 +36,9 @@ export function ExportButton({ className, disabled }: { className?: string; disa
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      toast.success("Excel descargado", { description: name });
+      toast.success(t.exportExcel.done, { description: name });
     } catch (err) {
-      toast.error("No se pudo generar el Excel", {
+      toast.error(t.exportExcel.failed, {
         description: err instanceof Error ? err.message : String(err),
       });
     } finally {
@@ -51,14 +53,14 @@ export function ExportButton({ className, disabled }: { className?: string; disa
       className={cn("h-8 gap-1.5", className)}
       disabled={busy || disabled}
       onClick={download}
-      title="Descargar todas tus facturas en Excel, con resumen y gráficos"
+      title={t.exportExcel.title}
     >
       {busy ? (
         <LoaderCircle className="size-3.5 animate-spin" aria-hidden />
       ) : (
         <FileSpreadsheet className="size-3.5 text-verificado" aria-hidden />
       )}
-      {busy ? "Generando…" : "Exportar a Excel"}
+      {busy ? t.exportExcel.busy : t.exportExcel.button}
     </Button>
   );
 }

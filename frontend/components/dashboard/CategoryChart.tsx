@@ -16,6 +16,7 @@ import { Cell, Pie, PieChart } from "recharts";
 
 import { ChartContainer, type ChartConfig } from "@/components/ui/chart";
 import { categoryMeta, UNCATEGORIZED, type CategoryMeta } from "@/lib/categories";
+import { useI18n } from "@/lib/i18n";
 import type { CategoryPoint } from "@/lib/dashboard-api";
 import { cn } from "@/lib/utils";
 
@@ -49,6 +50,9 @@ export function CategoryChart({
   className?: string;
 }) {
   const still = useReducedMotion();
+  const { locale, t } = useI18n();
+  const tx = t.dashboard;
+  const c = tx.category;
   const [measure, setMeasure] = useState<Measure>("total");
   const [hover, setHover] = useState<string | null>(null);
   const [pinned, setPinned] = useState<string | null>(null);
@@ -59,13 +63,13 @@ export function CategoryChart({
     return list
       .map((c) => {
         const value = measure === "total" ? c.total_sum : c.invoice_count;
-        const meta = categoryMeta(c.category, c.label);
+        // El nombre sale del diccionario; el del servidor (en espanol) solo
+        // para una categoria que el cliente todavia no conoce.
+        const meta = categoryMeta(c.category, t.categories, c.label);
         return {
           key: c.category,
           meta,
-          // La etiqueta propia manda: asi un cambio de nombre en el servidor
-          // no exige tocar el cliente.
-          label: c.label || meta.label,
+          label: meta.label,
           total: c.total_sum,
           count: c.invoice_count,
           value,
@@ -74,7 +78,7 @@ export function CategoryChart({
       })
       // "Sin clasificar" va al final aunque pese mas: no es una categoria.
       .sort((a, b) => Number(a.key === UNCATEGORIZED) - Number(b.key === UNCATEGORIZED) || b.value - a.value);
-  }, [data, measure]);
+  }, [data, measure, t]);
 
   const grandTotal = rows.reduce((n, r) => n + r.total, 0);
   const grandCount = rows.reduce((n, r) => n + r.count, 0);
@@ -86,21 +90,21 @@ export function CategoryChart({
 
   return (
     <ChartCard
-      title="Gasto por categoría"
+      title={c.title}
       icon={Tags}
       index={index}
       className={className}
-      description="En qué se va el dinero. Toca una categoría para fijarla."
+      description={c.description}
       action={
         rows.length > 0 ? (
           <Segmented
-            label="Medida"
+            label={tx.measure}
             layoutId="category-measure"
             value={measure}
             onChange={setMeasure}
             options={[
-              { value: "total", label: "Monto" },
-              { value: "count", label: "Facturas" },
+              { value: "total", label: tx.amount },
+              { value: "count", label: tx.invoicesLabel },
             ]}
           />
         ) : undefined
@@ -108,12 +112,11 @@ export function CategoryChart({
       footer={
         top ? (
           <>
-            <span className="text-foreground">{top.label}</span> se lleva el{" "}
+            <span className="text-foreground">{top.label}</span>
+            {c.takes}
             <span className="figure text-foreground">{percent(top.share)}</span>{" "}
-            {measure === "total" ? "del gasto" : "de las facturas"}
-            {unsorted
-              ? `; ${integer(unsorted.count)} ${unsorted.count === 1 ? "factura sigue" : "facturas siguen"} sin clasificar.`
-              : "."}
+            {measure === "total" ? c.ofSpend : c.ofInvoices}
+            {unsorted ? c.unsorted(integer(unsorted.count), unsorted.count === 1) : "."}
           </>
         ) : undefined
       }
@@ -121,8 +124,8 @@ export function CategoryChart({
       {rows.length === 0 ? (
         <ChartEmpty
           icon={Tags}
-          title="Todavía no hay categorías"
-          hint="Cada factura se clasifica al extraerla: aquí aparecen en cuanto haya alguna clasificada."
+          title={c.emptyTitle}
+          hint={c.emptyHint}
         />
       ) : (
         <div className="grid items-center gap-6 md:grid-cols-[minmax(0,14rem)_1fr] md:gap-8">
@@ -182,7 +185,7 @@ export function CategoryChart({
                     <focus.meta.icon className="size-4" aria-hidden />
                   </span>
                   <span className="figure mt-1 text-xl font-semibold tracking-tight">
-                    {measure === "total" ? compactMoney(focus.total) : integer(focus.count)}
+                    {measure === "total" ? compactMoney(focus.total, locale) : integer(focus.count)}
                   </span>
                   <span className="line-clamp-2 max-w-full text-[11px] leading-tight text-muted-foreground">
                     {focus.label}
@@ -191,10 +194,10 @@ export function CategoryChart({
               ) : (
                 <>
                   <span className="figure text-2xl font-semibold tracking-tight">
-                    {measure === "total" ? compactMoney(grandTotal) : integer(grandCount)}
+                    {measure === "total" ? compactMoney(grandTotal, locale) : integer(grandCount)}
                   </span>
                   <span className="text-xs text-muted-foreground">
-                    {measure === "total" ? "en total" : grandCount === 1 ? "factura" : "facturas"}
+                    {measure === "total" ? c.inTotal : tx.invoices(grandCount)}
                   </span>
                 </>
               )}
@@ -262,8 +265,8 @@ export function CategoryChart({
                     </span>
                     <span className="figure hidden w-16 text-right text-xs text-muted-foreground sm:block">
                       {measure === "total"
-                        ? `${integer(r.count)} ${r.count === 1 ? "fact." : "facts."}`
-                        : compactMoney(r.total)}
+                        ? `${integer(r.count)} ${c.invShort(r.count)}`
+                        : compactMoney(r.total, locale)}
                     </span>
                   </button>
                 </li>

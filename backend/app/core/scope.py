@@ -21,6 +21,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import ColumnElement, true
 from sqlalchemy.orm import Session
 
+from app.core.i18n import tr
 from app.core.permissions import Role
 from app.models import Document, User
 
@@ -61,7 +62,10 @@ def visible_document(db: Session, user: User, document_id: uuid.UUID) -> Documen
     """El documento si esta persona lo puede ver; si no, 404."""
     document = db.get(Document, document_id)
     if document is None or not _in_scope(document, scope_for(user)):
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Document not found.")
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            tr("No se encontró el documento.", "Document not found."),
+        )
     return document
 
 

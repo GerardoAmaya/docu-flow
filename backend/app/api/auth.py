@@ -20,6 +20,7 @@ from app.core.auth import (
 )
 from app.core.config import settings
 from app.core.db import get_db
+from app.core.i18n import tr
 from app.core.permissions import Permission, Role, permissions_for
 from app.models import User
 
@@ -36,7 +37,11 @@ def _google():
 
     if not settings.google_client_id or not settings.google_client_secret:
         raise HTTPException(
-            status.HTTP_503_SERVICE_UNAVAILABLE, "La entrada con Google no está configurada."
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            tr(
+                "La entrada con Google no está configurada.",
+                "Google sign-in isn't configured.",
+            ),
         )
     oauth = OAuth()
     oauth.register(
@@ -111,7 +116,10 @@ def demo_login(request: Request, db: Session = Depends(get_db)) -> dict:
     protege el saldo son los topes diarios del chat, no este.
     """
     if not settings.demo_enabled:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "El demo no está disponible.")
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            tr("El demo no está disponible.", "The demo isn't available."),
+        )
 
     limit = rate_limit.hit(
         db,
@@ -126,13 +134,19 @@ def demo_login(request: Request, db: Session = Depends(get_db)) -> dict:
     if not limit.allowed:
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS,
-            "Mucha gente entrando al demo a la vez. Prueba en un minuto.",
+            tr(
+                "Mucha gente entrando al demo a la vez. Prueba en un minuto.",
+                "Lots of people are entering the demo at once. Try again in a minute.",
+            ),
             headers={"Retry-After": str(limit.retry_after_seconds)},
         )
 
     user = ensure_demo_user(db)
     if user is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "El demo no está disponible.")
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            tr("El demo no está disponible.", "The demo isn't available."),
+        )
     open_session(request, db, user)
     return profile(request, db, user)
 

@@ -37,73 +37,27 @@ import { EnterCascade } from "@/components/login/Motion";
 import { ScanShowcase } from "@/components/login/ScanShowcase";
 import { useDemoEntry } from "@/components/login/useDemoEntry";
 import { Phone, Shot } from "@/components/landing/Shot";
+import { LangToggle } from "@/components/LangToggle";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Button } from "@/components/ui/button";
+import { useI18n } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
 const REPO_URL = "https://github.com/GerardoAmaya/docu-flow";
 
 const NAV = [
-  { href: "#como-funciona", label: "Cómo funciona" },
-  { href: "#que-hace", label: "Qué hace" },
-  { href: "#como-esta-hecho", label: "Cómo está hecho" },
-];
+  { href: "#como-funciona", key: "how" },
+  { href: "#que-hace", key: "what" },
+  { href: "#como-esta-hecho", key: "built" },
+] as const;
 
-const STEPS = [
-  {
-    icon: Upload,
-    title: "Subes la factura",
-    text: "PDF, escaneo o foto del celular. Se procesa en segundo plano: no esperas con la pantalla congelada.",
-  },
-  {
-    icon: ScanText,
-    title: "Se lee y se marca lo dudoso",
-    text: "OCR y un modelo de lenguaje sacan proveedor, NIT, fechas, IVA y total. Cada dato lleva su confianza; lo que no pasa el umbral se resalta.",
-    flag: true,
-  },
-  {
-    icon: UserCheck,
-    title: "Confirmas solo eso",
-    text: "Revisas lo marcado con una lupa sobre la zona exacta de la imagen. Tu corrección se guarda aparte del valor original.",
-  },
-  {
-    icon: Sparkles,
-    title: "Lo usas",
-    text: "Pregúntale al chat con citas a la página, mira el panel de gasto o bájalo todo a Excel.",
-  },
-];
+// Los textos de cada paso y cada numero estan en el diccionario, en el mismo orden.
+const STEP_ICONS = [Upload, ScanText, UserCheck, Sparkles];
+const FLAGGED_STEP = 1;
 
 // Numeros del README, medidos sobre 12 facturas sinteticas con etiquetas.
-const NUMBERS = [
-  {
-    value: "1.7 %",
-    label: "Fallos silenciosos",
-    detail: "Errores dichos con confianza alta: 2 de 120 campos. Lo demás lo agarra la cola de revisión.",
-  },
-  {
-    value: "93.3 %",
-    label: "Exactitud cuando responde",
-    detail: "Si no puede leer un dato, se abstiene y lo manda a revisión en vez de inventarlo.",
-  },
-  {
-    value: "$0.0045",
-    label: "Costo por factura",
-    detail: "Medido llamada por llamada: unos $4.51 por cada mil documentos.",
-  },
-];
-
-const STACK = [
-  "Python · FastAPI",
-  "Celery + Redis",
-  "PostgreSQL + pgvector",
-  "Tesseract + OpenCV",
-  "Claude Haiku y Sonnet",
-  "Embeddings de Voyage",
-  "Next.js · TypeScript",
-  "Tailwind · shadcn/ui",
-  "Docker · GCP · Vercel",
-];
+const NUMBER_VALUES = ["1.7 %", "93.3 %", "$0.0045"];
 
 export function Landing() {
   const { profile } = useSession();
@@ -137,12 +91,13 @@ type Demo = ReturnType<typeof useDemoEntry>;
 /* --- Cabecera --- */
 
 function TopBar({ signedIn }: { signedIn: boolean }) {
+  const { t } = useI18n();
   return (
     <header className="sticky top-0 z-40 border-b bg-background/75 backdrop-blur-xl">
       <div className="mx-auto flex h-14 max-w-7xl 2xl:max-w-[90rem] items-center gap-4 px-4 sm:px-6">
         <Link
           href="/bienvenida"
-          aria-label="DocuFlow, inicio"
+          aria-label={t.common.homeAria}
           className="shrink-0 rounded-md"
           onClick={(e) => {
             // Ya estamos en la bienvenida: volver arriba en vez de navegar
@@ -155,26 +110,27 @@ function TopBar({ signedIn }: { signedIn: boolean }) {
         >
           <Wordmark />
         </Link>
-        <nav aria-label="Secciones" className="ml-4 hidden items-center gap-1 text-sm md:flex">
+        <nav aria-label={t.landing.sectionsAria} className="ml-4 hidden items-center gap-1 text-sm md:flex">
           {NAV.map((item) => (
             <a
               key={item.href}
               href={item.href}
               className="rounded-md px-2.5 py-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
             >
-              {item.label}
+              {t.landing.nav[item.key]}
             </a>
           ))}
         </nav>
         <div className="ml-auto flex items-center gap-1.5">
+          <LangToggle />
           <ThemeToggle />
           {signedIn ? (
             <Button asChild size="sm" className="h-8 px-3">
-              <Link href="/">Mis facturas</Link>
+              <Link href="/">{t.landing.myInvoices}</Link>
             </Button>
           ) : (
             <Button asChild size="sm" variant="outline" className="h-8 bg-background/60 px-3">
-              <Link href="/entrar">Entrar</Link>
+              <Link href="/entrar">{t.landing.signIn}</Link>
             </Button>
           )}
         </div>
@@ -186,6 +142,7 @@ function TopBar({ signedIn }: { signedIn: boolean }) {
 /* --- Portada --- */
 
 function Hero({ signedIn, demo }: { signedIn: boolean; demo: Demo }) {
+  const { t } = useI18n();
   return (
     <section
       aria-labelledby="titulo"
@@ -209,7 +166,7 @@ function Hero({ signedIn, demo }: { signedIn: boolean; demo: Demo }) {
                 <span className="absolute inline-flex size-full animate-ping rounded-full bg-resaltador opacity-75 motion-reduce:hidden" />
                 <span className="relative inline-flex size-1.5 rounded-full bg-resaltador" />
               </span>
-              OCR + IA con la confianza medida
+              {t.pitch.badge}
             </span>
           </EnterCascade>
           <EnterCascade delay={0.15}>
@@ -217,14 +174,14 @@ function Hero({ signedIn, demo }: { signedIn: boolean; demo: Demo }) {
               id="titulo"
               className="mt-5 text-[2.6rem] leading-[1.03] font-semibold tracking-[-0.035em] text-balance sm:text-5xl lg:text-[3.6rem] xl:text-[4rem] 2xl:text-[4.6rem]"
             >
-              Facturas escaneadas, <span className="texto-degradado">datos que puedes verificar.</span>
+              {t.pitch.title} <span className="texto-degradado">{t.pitch.titleAccent}</span>
             </h1>
           </EnterCascade>
           <EnterCascade delay={0.28}>
             <p className="mt-5 max-w-xl text-pretty text-muted-foreground sm:text-lg">
-              Sube un PDF, un escaneo o la foto de un recibo. DocuFlow lo lee, extrae los campos y{" "}
-              <span className="marcatextos text-foreground">marca los dudosos</span> para que una persona los
-              confirme antes de que lleguen a la contabilidad.
+              {t.landing.hero.lead.before}
+              <span className="marcatextos text-foreground">{t.landing.hero.lead.mark}</span>
+              {t.landing.hero.lead.after}
             </p>
           </EnterCascade>
           <EnterCascade delay={0.4}>
@@ -235,7 +192,7 @@ function Hero({ signedIn, demo }: { signedIn: boolean; demo: Demo }) {
         <EnterCascade delay={0.5} className="hidden md:block">
           <ScanShowcase size="lg" />
           <p className="mt-4 text-center text-xs text-muted-foreground">
-            Ejemplo animado · abajo, capturas de la app de verdad
+            {t.landing.hero.showcaseNote}
           </p>
         </EnterCascade>
       </div>
@@ -252,12 +209,13 @@ function CtaButtons({
   demo: Demo;
   className?: string;
 }) {
+  const { t } = useI18n();
   if (signedIn) {
     return (
       <div className={className}>
         <Button asChild className="group h-11 px-5 text-sm">
           <Link href="/">
-            Ir a mis facturas
+            {t.landing.goToInvoices}
             <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" />
           </Link>
         </Button>
@@ -273,19 +231,18 @@ function CtaButtons({
           className="destello group h-11 px-5 text-sm"
         >
           <Eye className="size-4" />
-          {demo.entering ? "Abriendo el demo…" : "Probar la demo"}
+          {demo.entering ? t.demo.opening : t.demo.open}
           <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" />
         </Button>
         <Button asChild variant="outline" className="h-11 bg-background/60 px-5 text-sm">
           <Link href="/entrar">
             <GoogleMark className="size-4" />
-            Entrar con Google
+            {t.landing.googleSignIn}
           </Link>
         </Button>
       </div>
       <p className="mt-3 text-xs text-pretty text-muted-foreground">
-        El demo es sin registro: facturas de ejemplo, la revisión y el panel. Las correcciones se simulan y no
-        se guardan. Google es para cuentas invitadas.
+        {t.landing.ctaNote}
       </p>
     </div>
   );
@@ -294,39 +251,44 @@ function CtaButtons({
 /* --- Como funciona --- */
 
 function HowItWorks() {
+  const { t } = useI18n();
   return (
     <section id="como-funciona" aria-labelledby="como-funciona-titulo" className="scroll-mt-16 border-b">
       <div className="mx-auto max-w-7xl 2xl:max-w-[90rem] px-4 py-20 sm:px-6 lg:py-24">
         <SectionHead
-          eyebrow="Cómo funciona"
+          eyebrow={t.landing.nav.how}
           id="como-funciona-titulo"
-          title="De la foto al dato confirmado, en cuatro pasos."
+          title={t.landing.how.title}
         />
         <ol className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {STEPS.map(({ icon: Icon, title, text, flag }, i) => (
-            <Reveal key={title} delay={i * 0.08} as="li">
-              <div
-                className={cn(
-                  "relative h-full overflow-hidden rounded-2xl border bg-card/80 p-5",
-                  flag && "border-atencion-tinta/25 bg-atencion-lavado",
-                )}
-              >
-                <div className="flex items-center justify-between">
-                  <span
-                    className={cn(
-                      "grid size-9 place-items-center rounded-lg bg-primary/10 text-primary ring-1 ring-primary/15",
-                      flag && "bg-resaltador/30 text-atencion-tinta ring-atencion-tinta/20",
-                    )}
-                  >
-                    <Icon className="size-4" aria-hidden />
-                  </span>
-                  <span className="figure text-xs text-muted-foreground">0{i + 1}</span>
+          {t.landing.how.steps.map(({ title, text }, i) => {
+            const Icon = STEP_ICONS[i];
+            const flag = i === FLAGGED_STEP;
+            return (
+              <Reveal key={i} delay={i * 0.08} as="li">
+                <div
+                  className={cn(
+                    "relative h-full overflow-hidden rounded-2xl border bg-card/80 p-5",
+                    flag && "border-atencion-tinta/25 bg-atencion-lavado",
+                  )}
+                >
+                  <div className="flex items-center justify-between">
+                    <span
+                      className={cn(
+                        "grid size-9 place-items-center rounded-lg bg-primary/10 text-primary ring-1 ring-primary/15",
+                        flag && "bg-resaltador/30 text-atencion-tinta ring-atencion-tinta/20",
+                      )}
+                    >
+                      <Icon className="size-4" aria-hidden />
+                    </span>
+                    <span className="figure text-xs text-muted-foreground">0{i + 1}</span>
+                  </div>
+                  <h3 className="mt-5 font-semibold tracking-tight">{title}</h3>
+                  <p className="mt-2 text-sm text-pretty text-muted-foreground">{text}</p>
                 </div>
-                <h3 className="mt-5 font-semibold tracking-tight">{title}</h3>
-                <p className="mt-2 text-sm text-pretty text-muted-foreground">{text}</p>
-              </div>
-            </Reveal>
-          ))}
+              </Reveal>
+            );
+          })}
         </ol>
       </div>
     </section>
@@ -336,14 +298,16 @@ function HowItWorks() {
 /* --- Que hace, con capturas reales --- */
 
 function Features() {
+  const { t } = useI18n();
+  const f = t.landing.features;
   return (
     <section id="que-hace" aria-labelledby="que-hace-titulo" className="scroll-mt-16 border-b">
       <div className="mx-auto max-w-7xl 2xl:max-w-[90rem] px-4 py-20 sm:px-6 lg:py-24">
         <SectionHead
-          eyebrow="Qué hace"
+          eyebrow={t.landing.nav.what}
           id="que-hace-titulo"
-          title="La app, tal como se ve."
-          lead="Capturas de la app real, con un año de facturas de ejemplo."
+          title={f.title}
+          lead={f.lead}
         />
 
         <div className="mt-14 space-y-24 lg:mt-16">
@@ -351,22 +315,18 @@ function Features() {
             wide
             icon={Highlighter}
             flag
-            eyebrow="Revisión"
-            title="Lo dudoso, resaltado en amarillo."
-            text="El NIT de esta foto salió con 45 % de confianza: por debajo del umbral, así que no pasa solo. La lupa muestra de dónde salió el dato y tú lo confirmas o lo corriges."
-            points={[
-              "Confianza por campo, cruzando lo que dice el modelo, el texto del OCR y las sumas de la factura",
-              "Lupa sobre la zona exacta de la página",
-              "Una cola de revisión con lo peor primero",
-            ]}
+            eyebrow={f.review.eyebrow}
+            title={f.review.title}
+            text={f.review.text}
+            points={f.review.points}
           >
             <Shot
               name="revision"
               width={1600}
               height={885}
               mobile={{ width: 780, height: 1432 }}
-              label="docuflow · revisión de photo_02.jpg"
-              alt="Pantalla de revisión de una factura fotografiada: a la izquierda la imagen con una lupa sobre el NIT del proveedor, a la derecha los campos extraídos con su confianza; el NIT aparece resaltado en amarillo con 45 % y un botón Confirmar."
+              label={f.review.label}
+              alt={f.review.alt}
               sizes="(min-width: 1200px) 1104px, 100vw"
             />
           </FeatureRow>
@@ -374,21 +334,18 @@ function Features() {
           <FeatureRow
             reverse
             icon={ChartColumn}
-            eyebrow="Panel"
-            title="El gasto, de un vistazo."
-            text="Total facturado, cuánto pasa sin tocar y cuánto espera revisión; el gasto por mes, por categoría y por proveedor. Las variantes de un mismo nombre se unifican antes de sumar."
-            points={[
-              "Cada factura se clasifica en una categoría de gasto en la misma llamada que la lee",
-              "“Ferretería El Constructor” y “Ferreteria El Constructor, S.A. de C.V.” cuentan como uno",
-            ]}
+            eyebrow={f.panel.eyebrow}
+            title={f.panel.title}
+            text={f.panel.text}
+            points={f.panel.points}
           >
             <Shot
               name="panel"
               width={1600}
               height={977}
               mobile={{ width: 780, height: 1172 }}
-              label="docuflow · panel"
-              alt="Panel con los indicadores de las facturas de ejemplo: total facturado, documentos, porcentaje que pasa sin revisión y campos por revisar resaltados en amarillo; debajo, lo facturado por mes y el estado de los documentos."
+              label={f.panel.label}
+              alt={f.panel.alt}
               sizes="(min-width: 1024px) 720px, 100vw"
             />
           </FeatureRow>
@@ -399,8 +356,8 @@ function Features() {
                 name="categorias"
                 width={1400}
                 height={556}
-                label="docuflow · gasto por categoría"
-                alt="Gráfico de gasto por categoría: ferretería y mantenimiento lleva el 31 %, seguida de tecnología, restaurantes y alimentos."
+                label={f.categories.label}
+                alt={f.categories.alt}
                 sizes="(min-width: 768px) 560px, 100vw"
               />
             </Reveal>
@@ -409,8 +366,8 @@ function Features() {
                 name="proveedores"
                 width={1400}
                 height={642}
-                label="docuflow · mapa de proveedores"
-                alt="Mapa de proveedores en rectángulos proporcionales al gasto: los tres primeros suman el 47 % del total."
+                label={f.vendors.label}
+                alt={f.vendors.alt}
                 sizes="(min-width: 768px) 560px, 100vw"
               />
             </Reveal>
@@ -420,9 +377,9 @@ function Features() {
 
           <FeatureRow
             icon={MessageSquareQuote}
-            eyebrow="Preguntas"
-            title="Pregúntale a tus facturas."
-            text="Dos formas, según la pregunta. Para buscar, el chat responde con citas a la página exacta. Para cifras, el Analista IA del panel elige entre consultas SQL fijas: los números salen de Postgres, no del modelo."
+            eyebrow={f.questions.eyebrow}
+            title={f.questions.title}
+            text={f.questions.text}
           >
             <Questions />
           </FeatureRow>
@@ -430,17 +387,17 @@ function Features() {
           <FeatureRow
             reverse
             icon={FileSpreadsheet}
-            eyebrow="Excel"
-            title="Un Excel listo para el contador."
-            text="Resumen con indicadores y gráficos nativos, las facturas en una tabla con filtros, totales por mes y por proveedor, y el detalle de cada línea. Los resúmenes son fórmulas: si corriges un total, los gráficos se actualizan."
+            eyebrow={f.excel.eyebrow}
+            title={f.excel.title}
+            text={f.excel.text}
           >
             <Shot
               single
               name="excel"
               width={1180}
               height={715}
-              label="Reporte de facturas.xlsx · Resumen"
-              alt="Hoja de resumen del Excel exportado: gasto total, IVA pagado, promedio por factura, facturas por revisar y un gráfico de barras del gasto por mes con el mes más alto en amarillo."
+              label={f.excel.label}
+              alt={f.excel.alt}
               sizes="(min-width: 1024px) 720px, 100vw"
             />
           </FeatureRow>
@@ -452,35 +409,34 @@ function Features() {
 
 /** La misma app en el telefono: tres pantallas en abanico (en movil, deslizables). */
 function PhoneRow() {
+  const { t } = useI18n();
+  const ph = t.landing.features.phones;
   const phones = [
     {
       name: "telefono-calendario",
-      alt: "El calendario de gasto en el teléfono: noviembre con el monto de cada día y el jueves 5 resaltado como el día de más gasto.",
+      alt: ph.calendarAlt,
       side: "md:-mr-8 md:translate-y-10 md:-rotate-6 md:scale-[0.9]",
     },
     {
       name: "telefono-revision",
-      alt: "La revisión de una factura fotografiada en el teléfono: la lupa sobre el NIT del proveedor, leído con 45 % de confianza.",
+      alt: ph.reviewAlt,
       // En el movil va primero: es la pantalla que mas dice.
       side: "z-10 order-first md:order-none",
     },
     {
       name: "telefono-categorias",
-      alt: "El gasto por categoría en el teléfono: una dona con el total y la lista de categorías, ferretería y mantenimiento primero con el 31 %.",
+      alt: ph.categoriesAlt,
       side: "md:-ml-8 md:translate-y-10 md:rotate-6 md:scale-[0.9]",
     },
   ];
   return (
     <div>
       <Reveal className="mx-auto max-w-2xl text-center">
-        <Eyebrow icon={Smartphone}>En el teléfono</Eyebrow>
+        <Eyebrow icon={Smartphone}>{ph.eyebrow}</Eyebrow>
         <h3 className="mt-3 text-2xl font-semibold tracking-tight text-balance lg:text-[1.75rem]">
-          La misma app, en el bolsillo.
+          {ph.title}
         </h3>
-        <p className="mt-3 text-pretty text-muted-foreground">
-          Toma la foto del recibo, confirma el dato dudoso con la lupa y mira en qué se fue el dinero del mes. Desde
-          el navegador del celular, sin instalar nada.
-        </p>
+        <p className="mt-3 text-pretty text-muted-foreground">{ph.text}</p>
       </Reveal>
       <Reveal delay={0.1}>
         <div className="-mx-4 mt-10 flex snap-x snap-mandatory gap-4 overflow-x-auto px-[14vw] pt-2 pb-6 [scrollbar-width:none] md:mx-0 md:mt-12 md:justify-center md:gap-0 md:overflow-visible md:px-0 md:pb-12">
@@ -588,19 +544,11 @@ function Points({ points, flag, className }: { points: string[]; flag?: boolean;
 
 /** Las dos puertas de las preguntas, con preguntas de ejemplo del README. */
 function Questions() {
+  const { t } = useI18n();
+  const q = t.landing.features.questions;
   const cards = [
-    {
-      name: "Chat de facturas",
-      question: "¿Qué le compré a Cuscatlán?",
-      how: "Búsqueda híbrida (vectores + texto) y una respuesta con cada cita verificada contra el original.",
-      tag: "Cita la página",
-    },
-    {
-      name: "Analista IA",
-      question: "¿Cuál fue el mes más alto?",
-      how: "El modelo escoge una consulta SQL escrita a mano y redacta con lo que devuelve. No ve la base entera.",
-      tag: "Cifras exactas",
-    },
+    { ...q.chat, ai: false },
+    { ...q.analyst, ai: true },
   ];
   return (
     <div className="relative grid gap-4 sm:grid-cols-2">
@@ -608,10 +556,16 @@ function Questions() {
         <div key={c.name} className="relative flex flex-col rounded-2xl border bg-card p-5">
           <div className="flex items-center justify-between gap-3">
             <span className="text-sm font-semibold">
-              {c.name === "Analista IA" ? (
-                <>
-                  Analista <span className="texto-degradado">IA</span>
-                </>
+              {c.ai ? (
+                t.common.aiFirst ? (
+                  <>
+                    <span className="texto-degradado">{t.common.ai}</span> {c.name}
+                  </>
+                ) : (
+                  <>
+                    {c.name} <span className="texto-degradado">{t.common.ai}</span>
+                  </>
+                )
               ) : (
                 c.name
               )}
@@ -627,9 +581,11 @@ function Questions() {
         </div>
       ))}
       <p className="relative text-sm text-pretty text-muted-foreground sm:col-span-2">
-        Por qué dos: medido sobre las facturas de ejemplo, el chat sumó{" "}
-        <span className="figure text-foreground">$1,298.96</span> de IVA con las 7 facturas que alcanzó a ver; el
-        total real es <span className="figure text-foreground">$1,881.06</span>, y es lo que contesta el analista.
+        {q.why.before}
+        <span className="figure text-foreground">$1,298.96</span>
+        {q.why.middle}
+        <span className="figure text-foreground">$1,881.06</span>
+        {q.why.after}
       </p>
     </div>
   );
@@ -638,35 +594,37 @@ function Questions() {
 /* --- Como esta hecho --- */
 
 function Credibility() {
+  const { t } = useI18n();
+  const b = t.landing.built;
   return (
     <section id="como-esta-hecho" aria-labelledby="hecho-titulo" className="scroll-mt-16 border-b">
       <div className="mx-auto max-w-7xl 2xl:max-w-[90rem] px-4 py-20 sm:px-6 lg:py-24">
         <SectionHead
-          eyebrow="Cómo está hecho"
+          eyebrow={t.landing.nav.built}
           id="hecho-titulo"
-          title="Hecho para equivocarse a la vista, no en silencio."
-          lead="El modelo se equivoca y el OCR también. Por eso cada dato lleva su confianza medida, y lo dudoso espera a una persona."
+          title={b.title}
+          lead={b.lead}
         />
 
         <dl className="mt-12 grid gap-px overflow-hidden rounded-2xl border bg-border sm:grid-cols-3">
-          {NUMBERS.map((n, i) => (
-            <Reveal key={n.label} delay={i * 0.08} className="bg-card p-6">
+          {b.numbers.map((n, i) => (
+            <Reveal key={i} delay={i * 0.08} className="bg-card p-6">
               <dt className="text-sm text-muted-foreground">{n.label}</dt>
               <dd className="mt-2">
-                <span className="figure text-4xl font-semibold tracking-tight">{n.value}</span>
+                <span className="figure text-4xl font-semibold tracking-tight">{NUMBER_VALUES[i]}</span>
                 <p className="mt-3 text-sm text-pretty text-muted-foreground">{n.detail}</p>
               </dd>
             </Reveal>
           ))}
         </dl>
         <p className="mt-3 text-xs text-muted-foreground">
-          Medido sobre 12 facturas sintéticas con etiquetas de referencia: 120 campos comparados.
+          {b.measured}
         </p>
 
         <Reveal className="mt-12">
-          <h3 className="text-sm font-medium">Con qué está hecho</h3>
+          <h3 className="text-sm font-medium">{b.stackTitle}</h3>
           <ul className="mt-4 flex flex-wrap gap-2">
-            {STACK.map((s) => (
+            {b.stack.map((s) => (
               <li key={s} className="rounded-full border bg-card/70 px-3 py-1 text-sm text-muted-foreground">
                 {s}
               </li>
@@ -678,7 +636,7 @@ function Credibility() {
             rel="noreferrer"
             className="mt-6 inline-flex items-center gap-1.5 rounded-md text-sm font-medium text-primary underline-offset-4 hover:underline"
           >
-            Lee las decisiones técnicas en el README
+            {b.readme}
             <ArrowUpRight className="size-3.5" aria-hidden />
           </a>
         </Reveal>
@@ -690,6 +648,7 @@ function Credibility() {
 /* --- Cierre --- */
 
 function FinalCta({ signedIn, demo }: { signedIn: boolean; demo: Demo }) {
+  const { t } = useI18n();
   return (
     <section aria-labelledby="cierre-titulo" className="relative overflow-hidden">
       <div
@@ -702,11 +661,12 @@ function FinalCta({ signedIn, demo }: { signedIn: boolean; demo: Demo }) {
       />
       <Reveal className="relative mx-auto max-w-2xl px-4 py-24 text-center sm:px-6">
         <h2 id="cierre-titulo" className="text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
-          Míralo funcionando.
+          {t.landing.final.title}
         </h2>
         <p className="mx-auto mt-4 max-w-md text-pretty text-muted-foreground">
-          Entra con un clic. Empieza por una factura{" "}
-          <span className="marcatextos text-foreground">por revisar</span> y mira qué hace con lo que no pudo leer.
+          {t.landing.final.lead.before}
+          <span className="marcatextos text-foreground">{t.landing.final.lead.mark}</span>
+          {t.landing.final.lead.after}
         </p>
         <div className="mt-8 flex justify-center">
           <CtaButtons signedIn={signedIn} demo={demo} className="flex flex-col items-center [&>p]:max-w-md" />
@@ -717,15 +677,16 @@ function FinalCta({ signedIn, demo }: { signedIn: boolean; demo: Demo }) {
 }
 
 function Footer() {
+  const { t } = useI18n();
   return (
     <footer className="border-t">
       <div className="mx-auto flex max-w-7xl 2xl:max-w-[90rem] flex-col gap-4 px-4 py-8 text-sm sm:flex-row sm:items-center sm:justify-between sm:px-6">
         <div className="flex items-center gap-3">
           <Wordmark />
-          <span className="text-muted-foreground">· proyecto de portafolio</span>
+          <span className="text-muted-foreground">{t.landing.footer.portfolio}</span>
         </div>
         <p className="text-muted-foreground">
-          Hecho por <span className="font-medium text-foreground">Gerardo Amaya</span>
+          {t.landing.footer.madeBy} <span className="font-medium text-foreground">Gerardo Amaya</span>
         </p>
         <a
           href={REPO_URL}
@@ -734,8 +695,8 @@ function Footer() {
           className="inline-flex items-center gap-2 rounded-md font-medium text-foreground underline-offset-4 hover:underline"
         >
           <GithubMark className="size-4" />
-          Código en GitHub
-          <span className="sr-only">(se abre en otra pestaña)</span>
+          {t.landing.footer.code}
+          <span className="sr-only">{t.common.newTab}</span>
         </a>
       </div>
     </footer>

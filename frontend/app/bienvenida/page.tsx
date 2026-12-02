@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
 import { Landing } from "@/components/landing/Landing";
+import { getDictionary } from "@/lib/i18n/server";
 
 /**
  * La bienvenida: lo que ve quien abre el enlace sin cuenta.
@@ -14,28 +15,28 @@ import { Landing } from "@/components/landing/Landing";
 // enlaza sola y necesita una base absoluta para armar su URL.
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "https://docu-flow-nine-xi.vercel.app";
 
-const DESCRIPTION =
-  "Sube facturas en PDF, escaneos o fotos: DocuFlow las lee con OCR e IA, marca los datos dudosos para que una persona los confirme, y te deja preguntarles, verlas en un panel y bajarlas a Excel.";
-
-export const metadata: Metadata = {
-  metadataBase: new URL(SITE_URL),
-  title: { absolute: "DocuFlow · Facturas escaneadas, datos que puedes verificar" },
-  description: DESCRIPTION,
-  alternates: { canonical: "/bienvenida" },
-  openGraph: {
-    type: "website",
-    locale: "es_SV",
-    siteName: "DocuFlow",
-    url: "/bienvenida",
-    title: "DocuFlow · Facturas escaneadas, datos que puedes verificar",
-    description: DESCRIPTION,
-  },
-  twitter: {
-    card: "summary_large_image",
-    title: "DocuFlow · Facturas escaneadas, datos que puedes verificar",
-    description: DESCRIPTION,
-  },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const { t } = await getDictionary();
+  return {
+    metadataBase: new URL(SITE_URL),
+    title: { absolute: t.meta.landingTitle },
+    description: t.meta.landingDescription,
+    alternates: { canonical: "/bienvenida" },
+    openGraph: {
+      type: "website",
+      locale: t.meta.ogLocale,
+      siteName: "DocuFlow",
+      url: "/bienvenida",
+      title: t.meta.landingTitle,
+      description: t.meta.landingDescription,
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: t.meta.landingTitle,
+      description: t.meta.landingDescription,
+    },
+  };
+}
 
 export default function BienvenidaPage() {
   return <Landing />;

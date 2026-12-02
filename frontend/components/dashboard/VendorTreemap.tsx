@@ -19,6 +19,7 @@ import Link from "next/link";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { VendorRest, VendorTile } from "@/lib/dashboard-api";
+import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 import { ChartCard, ChartEmpty } from "./ChartCard";
@@ -55,6 +56,8 @@ export function VendorTreemap({
   className?: string;
 }) {
   const still = useReducedMotion();
+  const { locale, t } = useI18n();
+  const tm = t.dashboard.treemap;
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
@@ -80,14 +83,14 @@ export function VendorTreemap({
     if (rest && rest.total_sum > 0) {
       out.push({
         key: "__otros",
-        label: `Otros ${rest.vendors}`,
+        label: tm.others(rest.vendors),
         value: rest.total_sum,
         tile: null,
         rank: out.length,
       });
     }
     return out;
-  }, [tiles, rest]);
+  }, [tiles, rest, tm]);
 
   const total = items.reduce((n, i) => n + i.value, 0);
   const rects = useMemo(
@@ -99,20 +102,20 @@ export function VendorTreemap({
 
   return (
     <ChartCard
-      title="Mapa de proveedores"
+      title={tm.title}
       icon={LayoutGrid}
       index={index}
       className={className}
-      description="Cada rectángulo mide lo que se le paga. Toca uno para ver sus facturas."
+      description={tm.description}
       footer={
         top && total > 0 ? (
           <>
-            Los tres primeros suman el{" "}
+            {tm.topThree}
             <span className="figure text-foreground">
               {percent(items.slice(0, 3).reduce((n, i) => n + i.value, 0) / total)}
             </span>{" "}
-            del gasto
-            {rest ? `; ${rest.vendors} proveedores más van en "Otros".` : "."}
+            {t.dashboard.ofSpend}
+            {rest ? tm.rest(rest.vendors) : "."}
           </>
         ) : undefined
       }
@@ -120,8 +123,8 @@ export function VendorTreemap({
       {items.length === 0 ? (
         <ChartEmpty
           icon={LayoutGrid}
-          title="Todavía no hay proveedores"
-          hint="Aparecen cuando una factura trae quién la emite y su total."
+          title={t.dashboard.vendors.emptyTitle}
+          hint={tm.emptyHint}
         />
       ) : (
         <>
@@ -139,9 +142,9 @@ export function VendorTreemap({
                   disabled={!item.tile}
                   onClick={() => setSelected(active ? null : item.key)}
                   aria-pressed={item.tile ? active : undefined}
-                  aria-label={`${item.label}: ${money(item.value, currency)}, ${percent(share)} del gasto`}
+                  aria-label={tm.tileAria(item.label, money(item.value, currency), percent(share))}
                   title={`${item.label} · ${money(item.value, currency)}${
-                    (item.tile?.variants ?? 0) > 1 ? ` · une ${item.tile!.variants} variantes del nombre` : ""
+                    (item.tile?.variants ?? 0) > 1 ? tm.merges(item.tile!.variants!) : ""
                   }`}
                   className={cn(
                     "mosaico-entra group absolute flex origin-top-left flex-col justify-between overflow-hidden rounded-lg p-2 text-left",
@@ -170,7 +173,7 @@ export function VendorTreemap({
                   )}
                   {roomy && (
                     <span className="figure flex items-end justify-between gap-2 text-xs">
-                      <span className="text-base font-semibold">{compactMoney(item.value)}</span>
+                      <span className="text-base font-semibold">{compactMoney(item.value, locale)}</span>
                       <span className="opacity-75">{percent(share)}</span>
                     </span>
                   )}
@@ -196,25 +199,25 @@ export function VendorTreemap({
                         <span className="truncate font-medium">{current.vendor_name}</span>
                         {(current.variants ?? 0) > 1 && (
                           <span
-                            title="Las facturas traían el nombre escrito de distintas formas; aquí se cuentan como un solo proveedor."
+                            title={tm.mergedTitle}
                             className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--indigo)]/10 px-1.5 py-px text-[11px] text-[var(--indigo)]"
                           >
                             <Merge className="size-3" aria-hidden />
-                            {current.variants} variantes unificadas
+                            {tm.merged(current.variants!)}
                           </span>
                         )}
                       </p>
                       <p className="figure text-xs text-muted-foreground">
                         {money(current.total_sum, currency)} · {current.invoice_count}{" "}
-                        {current.invoice_count === 1 ? "factura" : "facturas"} ·{" "}
-                        {percent(current.total_sum / total)} del gasto
+                        {t.dashboard.invoices(current.invoice_count)} ·{" "}
+                        {percent(current.total_sum / total)} {t.dashboard.ofSpend}
                       </p>
                     </div>
                     <button
                       type="button"
                       onClick={() => setSelected(null)}
                       className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
-                      aria-label="Cerrar"
+                      aria-label={tm.close}
                     >
                       <X className="size-4" aria-hidden />
                     </button>
@@ -228,15 +231,15 @@ export function VendorTreemap({
                         >
                           <span className="figure w-24 shrink-0 text-xs text-muted-foreground">
                             {inv.issue_date
-                              ? new Date(inv.issue_date + "T00:00").toLocaleDateString("es-SV", {
+                              ? new Date(inv.issue_date + "T00:00").toLocaleDateString(locale, {
                                   day: "numeric",
                                   month: "short",
                                   year: "numeric",
                                 })
-                              : "Sin fecha"}
+                              : tm.noDate}
                           </span>
                           <span className="min-w-0 flex-1 truncate">
-                            {inv.invoice_number ? `N.º ${inv.invoice_number}` : "Sin número"}
+                            {inv.invoice_number ? tm.number(inv.invoice_number) : tm.noNumber}
                           </span>
                           <span className="figure font-medium">
                             {inv.total != null ? money(inv.total, currency) : "—"}
@@ -251,7 +254,7 @@ export function VendorTreemap({
                   </ul>
                   {current.invoice_count > current.invoices.length && (
                     <p className="mt-1 px-1 text-xs text-muted-foreground">
-                      Las {current.invoices.length} más altas de {current.invoice_count}.
+                      {tm.topOf(current.invoices.length, current.invoice_count)}
                     </p>
                   )}
                 </div>

@@ -11,17 +11,9 @@ import { FileImage, FileJson2, FileText } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 
 import type { DocumentStatus } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
+import type { Dictionary } from "@/lib/i18n/es";
 import { cn } from "@/lib/utils";
-
-export const STATUS_LABEL: Record<DocumentStatus, string> = {
-  pending: "En cola",
-  ocr_running: "Leyendo",
-  extracting: "Extrayendo",
-  embedding: "Indexando",
-  needs_review: "Por revisar",
-  completed: "Verificada",
-  failed: "Falló",
-};
 
 export const IN_PROGRESS = new Set<DocumentStatus>([
   "pending",
@@ -31,6 +23,7 @@ export const IN_PROGRESS = new Set<DocumentStatus>([
 ]);
 
 export function StatusPill({ status, className }: { status: DocumentStatus; className?: string }) {
+  const { t } = useI18n();
   const working = IN_PROGRESS.has(status);
   const tone =
     status === "needs_review"
@@ -54,7 +47,7 @@ export function StatusPill({ status, className }: { status: DocumentStatus; clas
         )}
         <span className="relative inline-flex size-1.5 rounded-full bg-current" />
       </span>
-      {STATUS_LABEL[status] ?? status}
+      {t.status[status] ?? status}
       {/* Mientras trabaja, un haz cruza la pastilla: el mismo escaneo de la marca. */}
       {working && (
         <span
@@ -108,12 +101,13 @@ export function ConfidenceBar({
   );
 }
 
-export function ago(iso: string): string {
+/** "hace 3 días" / "3 days ago"; pasado un mes, la fecha. */
+export function ago(iso: string, { locale, t }: { locale: string; t: Dictionary }): string {
   const seconds = (Date.now() - new Date(iso).getTime()) / 1000;
-  const rtf = new Intl.RelativeTimeFormat("es", { numeric: "auto" });
-  if (seconds < 60) return "hace un momento";
+  const rtf = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
+  if (seconds < 60) return t.time.justNow;
   if (seconds < 3600) return rtf.format(-Math.round(seconds / 60), "minute");
   if (seconds < 86400) return rtf.format(-Math.round(seconds / 3600), "hour");
   if (seconds < 86400 * 30) return rtf.format(-Math.round(seconds / 86400), "day");
-  return new Date(iso).toLocaleDateString("es-SV", { day: "numeric", month: "short", year: "numeric" });
+  return new Date(iso).toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric" });
 }

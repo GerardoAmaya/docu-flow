@@ -18,24 +18,15 @@ import { Suspense } from "react";
 
 import { ActivityFeed } from "@/components/admin/ActivityFeed";
 import { PeopleSection } from "@/components/admin/People";
+import { useI18n } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
 type Tab = "personas" | "actividad";
 
-const TABS: { value: Tab; label: string; icon: LucideIcon; hint: string }[] = [
-  {
-    value: "personas",
-    label: "Personas",
-    icon: UsersRound,
-    hint: "Quién entra, con qué rol y cuánto puede subir y preguntar.",
-  },
-  {
-    value: "actividad",
-    label: "Actividad",
-    icon: Activity,
-    hint: "Lo que pasó en DocuFlow, de todos, lo más reciente arriba.",
-  },
+const TABS: { value: Tab; icon: LucideIcon }[] = [
+  { value: "personas", icon: UsersRound },
+  { value: "actividad", icon: Activity },
 ];
 
 export default function AdminPage() {
@@ -48,11 +39,11 @@ export default function AdminPage() {
 
 function Admin() {
   const { can } = useSession();
+  const tx = useI18n().t.admin;
   const still = useReducedMotion();
   const params = useSearchParams();
   const router = useRouter();
   const tab: Tab = params.get("tab") === "actividad" ? "actividad" : "personas";
-  const current = TABS.find((t) => t.value === tab)!;
 
   if (!can("manage_users")) {
     return (
@@ -60,12 +51,10 @@ function Admin() {
         <span className="grid size-12 place-items-center rounded-2xl bg-muted text-muted-foreground">
           <ShieldCheck className="size-5" aria-hidden />
         </span>
-        <h1 className="text-lg font-semibold">Solo administración</h1>
-        <p className="text-sm text-muted-foreground">
-          Esta sección es para quien administra DocuFlow. Tus facturas siguen donde siempre.
-        </p>
+        <h1 className="text-lg font-semibold">{tx.denied.title}</h1>
+        <p className="text-sm text-muted-foreground">{tx.denied.body}</p>
         <Link href="/" className="text-sm font-medium text-primary hover:underline">
-          Volver a mis facturas
+          {tx.denied.back}
         </Link>
       </main>
     );
@@ -81,9 +70,9 @@ function Admin() {
         <div>
           <p className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
             <ShieldCheck className="size-3.5 text-primary" aria-hidden />
-            Solo tú y otros admins ven esto
+            {tx.eyebrow}
           </p>
-          <h1 className="mt-1 text-3xl font-semibold tracking-[-0.03em] sm:text-4xl">Administración</h1>
+          <h1 className="mt-1 text-3xl font-semibold tracking-[-0.03em] sm:text-4xl">{tx.title}</h1>
           <AnimatePresence mode="wait" initial={false}>
             <motion.p
               key={tab}
@@ -93,12 +82,12 @@ function Admin() {
               transition={{ duration: 0.18 }}
               className="mt-2 max-w-xl text-pretty text-muted-foreground"
             >
-              {current.hint}
+              {tx.tabs[tab].hint}
             </motion.p>
           </AnimatePresence>
         </div>
 
-        <div role="tablist" aria-label="Secciones de administración" className="flex rounded-full border bg-card/70 p-1 backdrop-blur">
+        <div role="tablist" aria-label={tx.tabsAria} className="flex rounded-full border bg-card/70 p-1 backdrop-blur">
           {TABS.map((t) => {
             const active = t.value === tab;
             const Icon = t.icon;
@@ -123,7 +112,7 @@ function Admin() {
                   />
                 )}
                 <Icon className="relative size-4" aria-hidden />
-                <span className="relative">{t.label}</span>
+                <span className="relative">{tx.tabs[t.value].label}</span>
               </button>
             );
           })}

@@ -13,6 +13,7 @@ import { motion, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 
 import type { ChatStage } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 // Lo que tarda Sonnet en promedio, medido en llm_calls (~5 s). La curva usa
@@ -21,11 +22,7 @@ const TYPICAL_ANSWER_MS = 5500;
 
 type Step = "search" | "answer" | "verify";
 
-const STEPS: { key: Step; label: string }[] = [
-  { key: "search", label: "Buscar en las facturas" },
-  { key: "answer", label: "Redactar la respuesta" },
-  { key: "verify", label: "Verificar las citas" },
-];
+const STEPS: Step[] = ["search", "answer", "verify"];
 
 function stepOf(stage: ChatStage | null): Step {
   if (!stage) return "search";
@@ -36,6 +33,7 @@ function stepOf(stage: ChatStage | null): Step {
 
 export function AnswerProgress({ stage }: { stage: ChatStage | null }) {
   const still = useReducedMotion();
+  const words = useI18n().t.chat.progress;
   const [now, setNow] = useState(() => Date.now());
   const startedAt = useRef(Date.now());
   const stageAt = useRef(Date.now());
@@ -54,26 +52,26 @@ export function AnswerProgress({ stage }: { stage: ChatStage | null }) {
 
   const inStage = now - stageAt.current;
   let pct = 5;
-  let detail = "Preparando la búsqueda";
+  let detail = words.preparing;
   if (stage?.stage === "searching") {
     pct = 15;
-    detail = "Buscando los renglones que responden la pregunta";
+    detail = words.searching;
   } else if (stage?.stage === "waiting") {
     const total = stage.seconds * 1000;
     const left = Math.max(0, Math.ceil((total - inStage) / 1000));
     pct = 15 + 15 * Math.min(1, inStage / total);
-    detail = `Esperando turno con el buscador · ${left} s`;
+    detail = words.waiting(left);
   } else if (stage?.stage === "answering") {
     // 35 → 90 con una curva que frena: rapido al principio, nunca llega sola.
     pct = 35 + 55 * (1 - Math.exp(-inStage / (TYPICAL_ANSWER_MS / 1.6)));
-    detail = `Leyendo ${stage.excerpts} ${stage.excerpts === 1 ? "fragmento" : "fragmentos"} y redactando`;
+    detail = words.reading(stage.excerpts);
   } else if (stage?.stage === "verifying") {
     pct = 95;
-    detail = "Comprobando cada cita contra el texto original";
+    detail = words.verifying;
   }
 
   const current = stepOf(stage);
-  const currentIndex = STEPS.findIndex((s) => s.key === current);
+  const currentIndex = STEPS.indexOf(current);
   const elapsed = Math.floor((now - startedAt.current) / 1000);
 
   return (
@@ -108,7 +106,7 @@ export function AnswerProgress({ stage }: { stage: ChatStage | null }) {
           const active = i === currentIndex;
           return (
             <li
-              key={step.key}
+              key={step}
               className={cn(
                 "inline-flex items-center gap-1.5 transition-colors",
                 done ? "text-verificado" : active ? "text-foreground" : "text-muted-foreground/70",
@@ -125,7 +123,7 @@ export function AnswerProgress({ stage }: { stage: ChatStage | null }) {
               ) : (
                 <span className="size-3.5 rounded-full border border-current" />
               )}
-              {step.label}
+              {words.steps[step]}
             </li>
           );
         })}

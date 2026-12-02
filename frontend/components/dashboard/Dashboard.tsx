@@ -31,6 +31,7 @@ import { ExportButton } from "@/components/ExportButton";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { dashboardApi, type DashboardOverview, type DashboardScope } from "@/lib/dashboard-api";
+import { useI18n } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
@@ -48,14 +49,15 @@ import { StatusDonut } from "./StatusDonut";
 import { SpendCalendar } from "./SpendCalendar";
 import { VendorTreemap } from "./VendorTreemap";
 
-const SCOPE: Record<DashboardScope, { label: string; icon: typeof Users }> = {
-  all: { label: "Todas las cuentas", icon: Users },
-  own: { label: "Solo tus facturas", icon: ShieldCheck },
-  showcase: { label: "Facturas de muestra", icon: Sparkle },
+const SCOPE_ICON: Record<DashboardScope, typeof Users> = {
+  all: Users,
+  own: ShieldCheck,
+  showcase: Sparkle,
 };
 
 export function Dashboard() {
   const { profile, isDemo, can } = useSession();
+  const tx = useI18n().t.dashboard;
   const [data, setData] = useState<DashboardOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -84,7 +86,7 @@ export function Dashboard() {
   }, [load]);
 
   const isAdmin = profile?.role === "admin";
-  const scope = data ? SCOPE[data.scope] : null;
+  const ScopeIcon = data ? SCOPE_ICON[data.scope] : null;
 
   return (
     <main className="pagina-entra relative isolate mx-auto max-w-6xl px-4 pt-8 pb-16 sm:px-6">
@@ -96,19 +98,16 @@ export function Dashboard() {
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="flex items-center gap-2 text-sm text-muted-foreground">
-            {isDemo ? "Modo demo · solo exploración" : "Lo que se ha leído hasta hoy"}
+            {isDemo ? tx.eyebrowDemo : tx.eyebrow}
           </p>
-          <h1 className="mt-1 text-3xl font-semibold tracking-[-0.03em] sm:text-4xl">Panel</h1>
-          <p className="mt-2 max-w-xl text-pretty text-muted-foreground">
-            Cuánto se factura, a quién, y qué tan confiable es cada dato antes de que una persona
-            lo confirme.
-          </p>
+          <h1 className="mt-1 text-3xl font-semibold tracking-[-0.03em] sm:text-4xl">{tx.title}</h1>
+          <p className="mt-2 max-w-xl text-pretty text-muted-foreground">{tx.lead}</p>
         </div>
         <div className="flex items-center gap-2">
-          {scope && (
+          {data && ScopeIcon && (
             <span className="inline-flex items-center gap-1.5 rounded-full border bg-card/70 px-2.5 py-1 text-xs text-muted-foreground">
-              <scope.icon className="size-3.5" aria-hidden />
-              {scope.label}
+              <ScopeIcon className="size-3.5" aria-hidden />
+              {tx.scope[data.scope]}
             </span>
           )}
           <ExportButton disabled={loading} />
@@ -123,7 +122,7 @@ export function Dashboard() {
             }}
           >
             <RotateCw className={cn("size-3.5", refreshing && "animate-spin")} aria-hidden />
-            Actualizar
+            {tx.refresh}
           </Button>
         </div>
       </header>
@@ -135,7 +134,7 @@ export function Dashboard() {
           role="alert"
           className="mt-8 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-destructive/30 bg-destructive/8 px-4 py-3 text-sm text-destructive"
         >
-          <span>No se pudo cargar el panel. {error}</span>
+          <span>{tx.loadError(error)}</span>
           <Button
             size="sm"
             variant="outline"
@@ -144,7 +143,7 @@ export function Dashboard() {
               load();
             }}
           >
-            Reintentar
+            {tx.retry}
           </Button>
         </div>
       )}
@@ -162,6 +161,9 @@ export function Dashboard() {
 
 function Content({ data, showCost }: { data: DashboardOverview; showCost: boolean }) {
   const currency = data.invoices.currency ?? "USD";
+  const { locale, t } = useI18n();
+  const tx = t.dashboard;
+  const k = tx.kpi;
 
   const kpis = useMemo(() => {
     // El cambio se mide entre el ultimo mes de la serie y el anterior: la
@@ -178,19 +180,19 @@ function Content({ data, showCost }: { data: DashboardOverview; showCost: boolea
     return {
       spark,
       monthDelta: last && prev ? change(last.total_sum, prev.total_sum) : null,
-      monthLabel: prev ? `vs. ${shortMonth(prev.month)}` : undefined,
+      monthLabel: prev ? k.vsMonth(shortMonth(prev.month, locale)) : undefined,
       lastMonth: last,
       straight,
     };
-  }, [data]);
+  }, [data, k, locale]);
 
   const d = data.documents;
   const r = data.review;
   const missing = data.fields.reduce((n, f) => n + f.missing, 0);
   const qualitySummary = [
-    `${Math.round(kpis.straight * 100)} % pasan sin revisión`,
-    data.ocr.avg_confidence != null ? `OCR ${Math.round(data.ocr.avg_confidence)} % de confianza` : null,
-    `${r.corrected_fields} ${r.corrected_fields === 1 ? "campo corregido" : "campos corregidos"}`,
+    tx.quality.straight(Math.round(kpis.straight * 100)),
+    data.ocr.avg_confidence != null ? tx.quality.ocr(Math.round(data.ocr.avg_confidence)) : null,
+    tx.quality.corrected(r.corrected_fields),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -200,7 +202,7 @@ function Content({ data, showCost }: { data: DashboardOverview; showCost: boolea
       <dl className="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <KpiCard
           icon={Wallet}
-          label="Total facturado"
+          label={k.billed}
           value={data.invoices.total_sum}
           decimals={2}
           prefix="$"
@@ -209,9 +211,9 @@ function Content({ data, showCost }: { data: DashboardOverview; showCost: boolea
           goodWhen="neutral"
           note={
             data.invoices.with_total < data.invoices.count
-              ? `Sobre ${data.invoices.with_total} de ${data.invoices.count} facturas con total`
+              ? k.overInvoices(data.invoices.with_total, data.invoices.count)
               : kpis.lastMonth
-                ? `Último mes: ${longMonth(kpis.lastMonth.month)}`
+                ? k.lastMonth(longMonth(kpis.lastMonth.month, locale))
                 : undefined
           }
           spark={kpis.spark}
@@ -219,37 +221,37 @@ function Content({ data, showCost }: { data: DashboardOverview; showCost: boolea
         />
         <KpiCard
           icon={FileStack}
-          label="Documentos"
+          label={k.documents}
           value={d.total}
           delta={d.uploaded_prev_30d ? change(d.uploaded_last_30d, d.uploaded_prev_30d) : null}
           deltaLabel={
             d.uploaded_prev_30d
-              ? "vs. 30 días previos"
+              ? k.vs30
               : d.uploaded_last_30d
-                ? `+${d.uploaded_last_30d} en 30 días`
-                : "Nada nuevo en 30 días"
+                ? k.plus30(d.uploaded_last_30d)
+                : k.nothing30
           }
-          note={`${d.pages} ${d.pages === 1 ? "página" : "páginas"} · ${data.invoices.count} facturas extraídas`}
+          note={k.documentsNote(d.pages, data.invoices.count)}
           index={1}
         />
         <KpiCard
           icon={Zap}
-          label="Pasan sin revisión"
+          label={k.straight}
           value={Math.round(kpis.straight * 100)}
           suffix="%"
           tone={kpis.straight >= 0.75 ? "ok" : undefined}
-          note={`${r.straight_through_documents} de ${r.documents_with_fields} facturas sin tocar ningún campo`}
+          note={k.straightNote(r.straight_through_documents, r.documents_with_fields)}
           index={2}
         />
         <KpiCard
           icon={ScanSearch}
-          label="Campos por revisar"
+          label={k.pending}
           value={r.pending_fields}
           tone={r.pending_fields > 0 ? "flag" : "ok"}
           note={
             r.pending_fields > 0
-              ? `En ${r.documents_pending} ${r.documents_pending === 1 ? "factura" : "facturas"} · esperan confirmación`
-              : "Todo verificado"
+              ? k.pendingNote(r.documents_pending)
+              : k.allVerified
           }
           index={3}
         />
@@ -260,7 +262,7 @@ function Content({ data, showCost }: { data: DashboardOverview; showCost: boolea
           href="/"
           className="group mt-3 inline-flex items-center gap-1.5 text-sm font-medium text-atencion-tinta hover:underline"
         >
-          Ir a la cola de revisión
+          {k.toQueue}
           <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden />
         </Link>
       )}
@@ -282,12 +284,10 @@ function Content({ data, showCost }: { data: DashboardOverview; showCost: boolea
         id="calidad"
         icon={Gauge}
         className="mt-10"
-        title="Calidad de la lectura"
+        title={tx.quality.title}
         summary={qualitySummary}
       >
-        <p className="px-1 pb-3 text-sm text-muted-foreground">
-          Dónde acierta el modelo, dónde duda y dónde se equivoca.
-        </p>
+        <p className="px-1 pb-3 text-sm text-muted-foreground">{tx.quality.lead}</p>
         <div className="grid gap-4 lg:grid-cols-2">
           <FieldReviewChart fields={data.fields} index={0} />
           <div className="grid gap-4">
@@ -306,8 +306,8 @@ function Content({ data, showCost }: { data: DashboardOverview; showCost: boolea
         <Fold
           id="costo"
           icon={CircleDollarSign}
-          title="Costo de la IA"
-          summary={`${usd(data.cost.total_cost_usd, 2)} en total · ${usd(data.cost.cost_per_document_usd, 4)} por factura · solo lo ven admins`}
+          title={tx.costFold.title}
+          summary={tx.costFold.summary(usd(data.cost.total_cost_usd, 2), usd(data.cost.cost_per_document_usd, 4))}
         >
           <CostPanel cost={data.cost} index={0} />
         </Fold>
@@ -321,8 +321,9 @@ function usd(value: number, decimals: number): string {
 }
 
 function PanelSkeleton({ showCost }: { showCost: boolean }) {
+  const { t } = useI18n();
   return (
-    <div aria-busy="true" aria-label="Cargando el panel">
+    <div aria-busy="true" aria-label={t.dashboard.loadingAria}>
       <div className="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {[0, 1, 2, 3].map((i) => (
           <Skeleton key={i} className="h-32 rounded-2xl" />
@@ -346,24 +347,25 @@ function PanelSkeleton({ showCost }: { showCost: boolean }) {
 }
 
 function EmptyPanel({ canUpload, isDemo }: { canUpload: boolean; isDemo: boolean }) {
+  const e = useI18n().t.dashboard.empty;
   return (
     <div className="mt-8 flex flex-col items-center gap-3 rounded-2xl border bg-card/70 px-6 py-16 text-center backdrop-blur">
       <span className="flotar grid size-12 place-items-center rounded-2xl bg-primary/10 text-primary">
         <FileUp className="size-5" aria-hidden />
       </span>
-      <p className="font-medium">Todavía no hay nada que medir</p>
+      <p className="font-medium">{e.title}</p>
       <p className="max-w-sm text-sm text-muted-foreground">
         {canUpload
-          ? "Sube tu primera factura y aquí verás cuánto se factura, a quién y qué tan bien se leyó."
+          ? e.upload
           : isDemo
-            ? "La vitrina del demo todavía no tiene facturas de muestra."
-            : "Cuando haya facturas en tu cuenta, sus cifras aparecerán aquí."}
+            ? e.demo
+            : e.none}
       </p>
       {canUpload && (
         <Button asChild className="destello mt-2">
           <Link href="/">
             <FileUp className="size-4" aria-hidden />
-            Subir una factura
+            {e.cta}
           </Link>
         </Button>
       )}

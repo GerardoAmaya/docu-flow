@@ -33,12 +33,12 @@ import {
   BBox,
   DocumentSummary,
   ExtractedFieldData,
-  FIELD_LABELS,
   InvoiceDetail,
   NUMERIC_FIELDS,
   PageSummary,
   api,
 } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
@@ -61,6 +61,8 @@ function Review({ id }: { id: string }) {
   const { can, isDemo } = useSession();
   const search = useSearchParams();
   const still = useReducedMotion();
+  const { t } = useI18n();
+  const r = t.review;
 
   const [document, setDocument] = useState<DocumentSummary | null>(null);
   const [pages, setPages] = useState<PageSummary[]>([]);
@@ -144,15 +146,13 @@ function Review({ id }: { id: string }) {
                 corrected_value: value,
                 needs_review: false,
                 reviewed_at: new Date().toISOString(),
-                reviewed_by: "demo (simulado)",
+                reviewed_by: r.simulatedBy,
               }
             : f,
         ),
       );
       setDraft((prev) => { const n = { ...prev }; delete n[field.id]; return n; });
-      toast.success("Corrección simulada", {
-        description: "En el demo no se guarda: al recargar vuelve el valor original.",
-      });
+      toast.success(r.simulated, { description: r.simulatedNote });
       return;
     }
     setSaving(field.id);
@@ -161,9 +161,9 @@ function Review({ id }: { id: string }) {
       const updated = await api.correctField(field.id, value);
       setFields((prev) => prev.map((f) => (f.id === updated.id ? updated : f)));
       setDraft((prev) => { const n = { ...prev }; delete n[field.id]; return n; });
-      toast.success("Campo verificado", { description: FIELD_LABELS[field.field_name] });
+      toast.success(r.verified, { description: t.fields[field.field_name] ?? field.field_name });
     } catch (err) {
-      toast.error("No se guardó el cambio", {
+      toast.error(r.saveFailed, {
         description: err instanceof Error ? err.message : String(err),
       });
     } finally {
@@ -176,19 +176,19 @@ function Review({ id }: { id: string }) {
   if (error && !document) {
     return (
       <main className="mx-auto max-w-xl px-6 py-20 text-center">
-        <p className="font-medium text-destructive">No se pudo cargar el documento.</p>
+        <p className="font-medium text-destructive">{r.loadFailed}</p>
         <p className="mt-2 text-sm text-muted-foreground">{error}</p>
         <Button asChild variant="outline" className="mt-6">
-          <Link href="/">Volver a las facturas</Link>
+          <Link href="/">{r.backToList}</Link>
         </Button>
       </main>
     );
   }
 
   const boxLabel = showingCitation
-    ? "Cita"
+    ? r.citation
     : activeField
-      ? FIELD_LABELS[activeField.field_name] ?? activeField.field_name
+      ? t.fields[activeField.field_name] ?? activeField.field_name
       : "";
 
   return (
@@ -198,7 +198,7 @@ function Review({ id }: { id: string }) {
         className="group inline-flex items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
       >
         <ArrowLeft className="size-4 transition-transform group-hover:-translate-x-0.5" />
-        Todas las facturas
+        {r.back}
       </Link>
 
       <header className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-3">
@@ -222,19 +222,17 @@ function Review({ id }: { id: string }) {
               {invoice.vendor_canonical && invoice.vendor_canonical !== invoice.vendor_name && (
                 <span
                   className="min-w-0 truncate text-xs text-muted-foreground"
-                  title="Así se agrupa este proveedor en el Panel y los reportes."
+                  title={r.groupedTitle}
                 >
-                  Proveedor agrupado como{" "}
+                  {r.grouped}{" "}
                   <span className="font-medium text-foreground">{invoice.vendor_canonical}</span>
                 </span>
               )}
             </div>
           )}
           <p className="mt-0.5 text-sm text-muted-foreground">
-            {pending > 0
-              ? `${pending} ${pending === 1 ? "campo espera" : "campos esperan"} tu confirmación`
-              : "Todos los campos están verificados"}
-            {isDemo && " · modo demo: las correcciones no se guardan"}
+            {pending > 0 ? r.waiting(pending) : r.allVerified}
+            {isDemo && r.demoNote}
           </p>
         </div>
         {document && <StatusPill status={pending > 0 ? "needs_review" : document.status} />}
@@ -260,8 +258,9 @@ function Review({ id }: { id: string }) {
           />
         </div>
         <span className="figure text-xs text-muted-foreground">
-          {pending} {pending === 1 ? "pendiente" : "pendientes"}
-          {missing > 0 && ` · ${missing} sin dato`} · {fields.length} campos
+          {r.progress(pending)}
+          {missing > 0 && r.missing(missing)}
+          {r.fieldsTotal(fields.length)}
         </span>
       </div>
 
@@ -279,14 +278,13 @@ function Review({ id }: { id: string }) {
           </span>
           <div className="text-sm">
             <p className="font-medium text-atencion-tinta">
-              Imagen de baja calidad: el OCR leyó con{" "}
-              <span className="figure">{Math.round(lowQuality.ocr_confidence ?? 0)}%</span> de
-              confianza
-              {pages.length > 1 && ` en la página ${lowQuality.page_number}`}.
+              {r.lowQuality.before}
+              <span className="figure">{Math.round(lowQuality.ocr_confidence ?? 0)}%</span>
+              {r.lowQuality.after}
+              {pages.length > 1 && r.lowQuality.onPage(lowQuality.page_number)}.
             </p>
             <p className="mt-0.5 text-pretty text-muted-foreground">
-              Es esperable que falten datos o vengan mal leídos. Los campos obligatorios vacíos
-              quedaron marcados: complétalos mirando la imagen.
+              {r.lowQuality.hint}
             </p>
           </div>
         </motion.div>
@@ -294,25 +292,25 @@ function Review({ id }: { id: string }) {
 
       <div className="mt-6 grid gap-6 lg:grid-cols-[1.15fr_1fr]">
         {isDte ? (
-          <section aria-label="Factura electrónica">
+          <section aria-label={r.dteAria}>
             <div className="lg:sticky lg:top-20">
               {invoice?.dte ? (
                 <DteCard dte={invoice.dte} highlight={activeField?.field_name ?? null} />
               ) : (
                 <div className="grid place-items-center rounded-2xl border border-dashed px-6 py-16 text-center text-sm text-muted-foreground">
                   {document?.status === "failed"
-                    ? "No se pudo leer el JSON de esta factura electrónica."
-                    : "Leyendo el JSON de la factura electrónica…"}
+                    ? r.dteFailed
+                    : r.dteReading}
                 </div>
               )}
             </div>
           </section>
         ) : (
-        <section aria-label="Página original">
+        <section aria-label={r.pageAria}>
           <div className="lg:sticky lg:top-20">
           <PageViewer
             src={api.pageImageUrl(id, activePage)}
-            alt={`Página ${activePage} de ${document?.filename ?? "la factura"}`}
+            alt={r.pageAlt(activePage, document?.filename ?? r.theInvoice)}
             highlight={highlight}
             tone={showingCitation ? "cite" : activeField?.needs_review ? "flag" : "ok"}
             label={boxLabel}
@@ -327,16 +325,16 @@ function Review({ id }: { id: string }) {
               <span className="inline-flex items-center gap-1.5">
                 {showingCitation ? (
                   <>
-                    <Quote className="size-3.5 text-[var(--indigo)]" /> Zona citada en la respuesta del chat
+                    <Quote className="size-3.5 text-[var(--indigo)]" /> {r.citedZone}
                   </>
                 ) : highlight ? (
-                  <>Página {activePage} · zona de donde salió el dato</>
+                  <>{r.sourceZone(activePage)}</>
                 ) : activeField ? (
                   <>
-                    <CircleDashed className="size-3.5" /> Este campo no tiene una zona localizada
+                    <CircleDashed className="size-3.5" /> {r.noZone}
                   </>
                 ) : (
-                  <>Elige un campo para ver de dónde salió</>
+                  <>{r.pickField}</>
                 )}
               </span>
               {showingCitation && (
@@ -345,7 +343,7 @@ function Review({ id }: { id: string }) {
                   onClick={() => setShowingCitation(false)}
                   className="inline-flex shrink-0 items-center gap-1 text-primary hover:underline"
                 >
-                  <X className="size-3.5" /> Quitar
+                  <X className="size-3.5" /> {r.clear}
                 </button>
               )}
               {pages.length > 1 && !showingCitation && (
@@ -358,7 +356,7 @@ function Review({ id }: { id: string }) {
         </section>
         )}
 
-        <section aria-label="Campos extraídos">
+        <section aria-label={r.fieldsAria}>
           <ul className="space-y-2">
             {ordered.map((field, i) => (
               <FieldRow
@@ -398,6 +396,9 @@ function FieldRow({
   onSave: () => void;
 }) {
   const still = useReducedMotion();
+  const { t } = useI18n();
+  const r = t.review;
+  const label = t.fields[field.field_name] ?? field.field_name;
   const stored = field.corrected_value ?? field.value_text ?? "";
   const value = draftValue ?? stored;
   const dirty = draftValue !== undefined && draftValue !== stored;
@@ -426,7 +427,7 @@ function FieldRow({
       {flagged && <span aria-hidden className="absolute inset-y-2 left-0 w-1 rounded-r-full bg-resaltador" />}
       <div className="flex items-center justify-between gap-3">
         <span className="text-sm font-medium text-muted-foreground">
-          {FIELD_LABELS[field.field_name] ?? field.field_name}
+          {label}
         </span>
         <Confidence field={field} />
       </div>
@@ -436,8 +437,8 @@ function FieldRow({
           value={value}
           onChange={(e) => onChange(e.target.value)}
           onFocus={onSelect}
-          placeholder={missingRequired ? "Escríbelo mirando la imagen" : "Sin dato"}
-          aria-label={FIELD_LABELS[field.field_name] ?? field.field_name}
+          placeholder={missingRequired ? r.placeholderMissing : r.placeholderEmpty}
+          aria-label={label}
           className={cn(
             "h-9 w-full rounded-lg border bg-background/80 px-2.5 text-[15px] transition-colors outline-none placeholder:text-muted-foreground focus:border-primary focus:ring-2 focus:ring-primary/20",
             isNumeric && "figure text-right",
@@ -457,10 +458,10 @@ function FieldRow({
                 onClick={(e) => { e.stopPropagation(); onSave(); }}
                 disabled={isSaving}
                 className="h-9 active:scale-[0.97]"
-                title={simulated ? "En el demo se simula" : undefined}
+                title={simulated ? r.simulatedTitle : undefined}
               >
                 <Check className="size-4" />
-                {isSaving ? "Guardando" : dirty ? "Guardar" : "Confirmar"}
+                {isSaving ? r.saving : dirty ? r.save : r.confirm}
               </Button>
             </motion.span>
           )}
@@ -475,9 +476,9 @@ function FieldRow({
 
       {field.corrected_value !== null && field.value_text !== field.corrected_value && (
         <p className="mt-1.5 text-xs text-muted-foreground">
-          El modelo había leído{" "}
+          {r.modelRead}{" "}
           <span className={cn("line-through decoration-destructive/60", isNumeric && "figure")}>
-            {field.value_text || "nada"}
+            {field.value_text || r.nothing}
           </span>
         </p>
       )}
@@ -486,10 +487,11 @@ function FieldRow({
 }
 
 function Confidence({ field }: { field: ExtractedFieldData }) {
+  const r = useI18n().t.review;
   if (field.reviewed_at) {
     return (
       <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-verificado/12 px-2 py-0.5 text-xs font-medium text-verificado">
-        <ShieldCheck className="size-3.5" /> Verificado
+        <ShieldCheck className="size-3.5" /> {r.verifiedBadge}
       </span>
     );
   }
@@ -497,18 +499,18 @@ function Confidence({ field }: { field: ExtractedFieldData }) {
     // Obligatorio y vacio: no es "sin dato", es un hueco que hay que llenar.
     return (
       <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-resaltador/35 px-2 py-0.5 text-xs font-medium text-atencion-tinta">
-        <TriangleAlert className="size-3.5" /> Falta · obligatorio
+        <TriangleAlert className="size-3.5" /> {r.missingRequired}
       </span>
     );
   }
   if (field.value_text === null) {
-    return <span className="shrink-0 text-xs text-muted-foreground">No encontrado</span>;
+    return <span className="shrink-0 text-xs text-muted-foreground">{r.notFound}</span>;
   }
   const percent = Math.round(field.confidence * 100);
   const flagged = field.needs_review;
   return (
     <span className="flex shrink-0 items-center gap-2">
-      {flagged && <TriangleAlert className="size-3.5 text-atencion-tinta" aria-label="Necesita revisión" />}
+      {flagged && <TriangleAlert className="size-3.5 text-atencion-tinta" aria-label={r.needsReview} />}
       <ConfidenceBar value={field.confidence} flagged={flagged} />
       <span className={cn("figure w-9 text-right text-xs", flagged ? "text-atencion-tinta" : "text-muted-foreground")}>
         {percent}%

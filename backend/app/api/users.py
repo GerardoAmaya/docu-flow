@@ -22,6 +22,7 @@ from app.core import quotas, rate_limit
 from app.core.auth import require
 from app.core.config import settings
 from app.core.db import get_db
+from app.core.i18n import tr
 from app.core.permissions import ASSIGNABLE_ROLES, Permission, Role
 from app.models import Document, DocumentStatus, ExtractedField, LLMCall, User
 from app.services import cleanup
@@ -122,15 +123,31 @@ def list_users(_: Admin, db: Session = Depends(get_db)) -> dict:
 def create_user(body: UserCreate, _: Admin, db: Session = Depends(get_db)) -> dict:
     email = body.email.strip().lower()
     if not EMAIL.match(email) or len(email) > 320:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Ese correo no es válido.")
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            tr("Ese correo no es válido.", "That email isn't valid."),
+        )
     if body.role not in ASSIGNABLE_ROLES:
         raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_ENTITY, "El rol tiene que ser admin o revisor."
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            tr(
+                "El rol tiene que ser admin o revisor.",
+                "The role has to be admin or reviewer.",
+            ),
         )
     if email == settings.demo_email.strip().lower():
-        raise HTTPException(status.HTTP_409_CONFLICT, "Ese correo es el de la cuenta demo.")
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            tr(
+                "Ese correo es el de la cuenta demo.",
+                "That email belongs to the demo account.",
+            ),
+        )
     if db.scalar(select(User).where(User.email == email)) is not None:
-        raise HTTPException(status.HTTP_409_CONFLICT, "Ese correo ya está autorizado.")
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            tr("Ese correo ya está autorizado.", "That email already has access."),
+        )
 
     user = User(email=email, role=body.role, is_active=True)
     db.add(user)
@@ -145,22 +162,38 @@ def update_user(
 ) -> dict:
     target = db.get(User, user_id)
     if target is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Ese usuario no existe.")
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, tr("Ese usuario no existe.", "That user doesn't exist.")
+        )
     if target.role == Role.demo.value:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "La cuenta demo no se gestiona aquí.")
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            tr("La cuenta demo no se gestiona aquí.", "The demo account isn't managed here."),
+        )
     if body.role is not None and body.role not in ASSIGNABLE_ROLES:
         raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_ENTITY, "El rol tiene que ser admin o revisor."
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            tr(
+                "El rol tiene que ser admin o revisor.",
+                "The role has to be admin or reviewer.",
+            ),
         )
 
     is_self = target.id == actor.id
     if is_self and body.is_active is False:
         raise HTTPException(
-            status.HTTP_409_CONFLICT, "No puedes quitarte el acceso a ti mismo."
+            status.HTTP_409_CONFLICT,
+            tr(
+                "No puedes quitarte el acceso a ti mismo.", "You can't remove your own access."
+            ),
         )
     if is_self and body.role is not None and body.role != target.role:
         raise HTTPException(
-            status.HTTP_409_CONFLICT, "No puedes quitarte el rol de admin a ti mismo."
+            status.HTTP_409_CONFLICT,
+            tr(
+                "No puedes quitarte el rol de admin a ti mismo.",
+                "You can't remove your own admin role.",
+            ),
         )
 
     stops_being_admin = (
@@ -173,7 +206,11 @@ def update_user(
     )
     if stops_being_admin and _active_admins(db) <= 1:
         raise HTTPException(
-            status.HTTP_409_CONFLICT, "Tiene que quedar al menos un admin activo."
+            status.HTTP_409_CONFLICT,
+            tr(
+                "Tiene que quedar al menos un admin activo.",
+                "There has to be at least one active admin.",
+            ),
         )
 
     if body.role is not None:
@@ -378,6 +415,8 @@ def activity(
                 document_id=str(row.document_id),
                 filename=row.filename,
                 field=FIELD_LABELS.get(row.field_name, row.field_name),
+                # La clave, para que el frontend lo nombre en su idioma.
+                field_name=row.field_name,
                 before=row.value_text if changed else None,
                 after=row.corrected_value,
             )
@@ -416,7 +455,9 @@ def purge_documents(user_id: uuid.UUID, _: Admin, db: Session = Depends(get_db))
     """
     target = db.get(User, user_id)
     if target is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Ese usuario no existe.")
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, tr("Ese usuario no existe.", "That user doesn't exist.")
+        )
     documents = db.scalars(select(Document).where(Document.owner_id == target.id)).all()
     freed = cleanup.Freed()
     skipped = 0

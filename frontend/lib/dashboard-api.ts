@@ -1,6 +1,7 @@
 // Cliente del Panel. Aparte de lib/api.ts para no pisar ese archivo; usa la
 // misma convencion: mismo origen (/api), cookie de sesion, 401 -> entrada.
 import { API_URL, ApiError, handleUnauthorized, type DocumentStatus } from "@/lib/api";
+import { pageText } from "@/lib/i18n/config";
 
 export type DashboardScope = "all" | "own" | "showcase";
 
@@ -270,5 +271,8 @@ export async function askAnalyst(
       else if (event.type === "error") throw new ApiError(500, event.message);
     }
   }
-  throw new ApiError(500, "La respuesta se cortó antes de terminar.");
+  throw new ApiError(
+    500,
+    pageText("La respuesta se cortó antes de terminar.", "The response was cut off before it finished."),
+  );
 }

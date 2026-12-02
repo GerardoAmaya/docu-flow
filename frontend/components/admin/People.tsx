@@ -56,28 +56,25 @@ import {
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { adminApi, bytes, type AdminOverview, type AdminUser, type QuotaChanges } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
 type AssignableRole = AdminUser["role"];
 type Filter = "all" | "admin" | "reviewer" | "inactive";
 
-const FILTERS: { value: Filter; label: string }[] = [
-  { value: "all", label: "Todos" },
-  { value: "admin", label: "Administración" },
-  { value: "reviewer", label: "Revisión" },
-  { value: "inactive", label: "Sin acceso" },
-];
+const FILTERS: Filter[] = ["all", "admin", "reviewer", "inactive"];
 
-const ROLE_TEXT: Record<AssignableRole, string> = {
-  admin: "Administración",
-  reviewer: "Revisión",
-};
+/** Las palabras de esta seccion, en el idioma de la pagina. */
+function useWords() {
+  const { lang, t } = useI18n();
+  return { lang, w: t.admin.people };
+}
 
-function ago(iso: string): string {
+function ago(iso: string, lang: string, justNow: string): string {
   const seconds = (Date.now() - new Date(iso).getTime()) / 1000;
-  const rtf = new Intl.RelativeTimeFormat("es", { numeric: "auto" });
-  if (seconds < 60) return "hace un momento";
+  const rtf = new Intl.RelativeTimeFormat(lang, { numeric: "auto" });
+  if (seconds < 60) return justNow;
   if (seconds < 3600) return rtf.format(-Math.round(seconds / 60), "minute");
   if (seconds < 86400) return rtf.format(-Math.round(seconds / 3600), "hour");
   return rtf.format(-Math.round(seconds / 86400), "day");
@@ -95,6 +92,7 @@ export function PeopleSection() {
 
 function Content({ myEmail }: { myEmail: string }) {
   const still = useReducedMotion();
+  const { w } = useWords();
   const [users, setUsers] = useState<AdminUser[] | null>(null);
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -146,23 +144,23 @@ function Content({ myEmail }: { myEmail: string }) {
           <span className="flex items-baseline gap-2">
             <CountUp value={active} className="figure text-3xl font-semibold tracking-tight" />
             <span className="text-sm text-muted-foreground">
-              {active === 1 ? "persona con acceso" : "personas con acceso"}
+              {w.withAccess(active)}
             </span>
           </span>
           <StackedAvatars users={all.filter((u) => u.is_active)} className="ml-auto" />
         </div>
 
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <div role="tablist" aria-label="Filtrar por rol" className="flex flex-wrap gap-1.5">
+          <div role="tablist" aria-label={w.filterAria} className="flex flex-wrap gap-1.5">
             {FILTERS.map((f) => {
-              const isActive = filter === f.value;
+              const isActive = filter === f;
               return (
                 <button
-                  key={f.value}
+                  key={f}
                   type="button"
                   role="tab"
                   aria-selected={isActive}
-                  onClick={() => setFilter(f.value)}
+                  onClick={() => setFilter(f)}
                   className={cn(
                     "relative rounded-full px-3 py-1 text-xs font-medium transition-colors",
                     "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
@@ -179,7 +177,7 @@ function Content({ myEmail }: { myEmail: string }) {
                     />
                   )}
                   <span className="relative">
-                    {f.label} <span className="opacity-70">{count(f.value)}</span>
+                    {w.filters[f]} <span className="opacity-70">{count(f)}</span>
                   </span>
                 </button>
               );
@@ -192,8 +190,8 @@ function Content({ myEmail }: { myEmail: string }) {
             />
             <Input
               type="search"
-              aria-label="Buscar por nombre o correo"
-              placeholder="Buscar persona"
+              aria-label={w.searchAria}
+              placeholder={w.searchPlaceholder}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               className="h-8 pl-8 text-sm"
@@ -202,7 +200,7 @@ function Content({ myEmail }: { myEmail: string }) {
         </div>
       </div>
 
-      <section aria-label="Usuarios autorizados">
+      <section aria-label={w.listAria}>
         {!users && !error && (
           <div className="grid gap-3 md:grid-cols-2">
             {[0, 1, 2, 3].map((i) => (
@@ -233,6 +231,7 @@ function Content({ myEmail }: { myEmail: string }) {
 /** Lo propio de DocuFlow: el demo de hoy y el gasto del mes. */
 function Overview({ data }: { data: AdminOverview }) {
   const still = useReducedMotion();
+  const { lang, w } = useWords();
   const { demo } = data;
   const pct = demo.chat_limit_per_day
     ? Math.min(100, (demo.chat_today / demo.chat_limit_per_day) * 100)
@@ -243,14 +242,14 @@ function Overview({ data }: { data: AdminOverview }) {
       <div className="relative overflow-hidden rounded-2xl border bg-card p-4">
         <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
           <Eye className="size-3.5" aria-hidden />
-          Demo · preguntas hoy
+          {w.demoToday}
           <span
             className={cn(
               "ml-auto rounded-full px-1.5 py-px text-[10px]",
               demo.enabled ? "bg-verificado/15 text-verificado" : "bg-muted text-muted-foreground",
             )}
           >
-            {demo.enabled ? "Activo" : "Apagado"}
+            {demo.enabled ? w.on : w.off}
           </span>
         </div>
         <p className="mt-2 flex items-baseline gap-1.5">
@@ -266,14 +265,14 @@ function Overview({ data }: { data: AdminOverview }) {
           />
         </div>
         <p className="mt-2 text-xs text-muted-foreground">
-          Máximo {demo.chat_limit_per_visitor} por visitante.{" "}
-          {demo.last_login_at ? `Última visita ${ago(demo.last_login_at)}.` : "Sin visitas aún."}
+          {w.perVisitor(demo.chat_limit_per_visitor)}{" "}
+          {demo.last_login_at ? w.lastVisit(ago(demo.last_login_at, lang, w.justNow)) : w.noVisits}
         </p>
       </div>
       <div className="relative overflow-hidden rounded-2xl border bg-card p-4">
         <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
           <Wallet className="size-3.5" aria-hidden />
-          Gasto en tokens este mes
+          {w.monthCost}
         </div>
         <p className="mt-2">
           <CountUp
@@ -284,8 +283,7 @@ function Overview({ data }: { data: AdminOverview }) {
           />
         </p>
         <p className="mt-3 text-xs text-muted-foreground">
-          El demo lleva {demo.chat_calls_total} llamadas ({usd(demo.cost_usd_total)}) en total.
-          Las respuestas con Sonnet suman solo si su precio está configurado.
+          {w.demoCost(demo.chat_calls_total, usd(demo.cost_usd_total))}
         </p>
       </div>
       <Storage data={data.storage} />
@@ -296,6 +294,7 @@ function Overview({ data }: { data: AdminOverview }) {
 /** El disco de la VM: cuanto queda y cuanto es de DocuFlow. */
 function Storage({ data }: { data: AdminOverview["storage"] }) {
   const still = useReducedMotion();
+  const { w } = useWords();
   const usedPct = data.total_bytes ? (data.used_bytes / data.total_bytes) * 100 : 0;
   const oursPct = data.total_bytes
     ? ((data.uploads_bytes + data.pages_bytes) / data.total_bytes) * 100
@@ -305,19 +304,19 @@ function Storage({ data }: { data: AdminOverview["storage"] }) {
     <div className="relative overflow-hidden rounded-2xl border bg-card p-4 sm:col-span-2 lg:col-span-1">
       <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
         <HardDrive className="size-3.5" aria-hidden />
-        Disco del servidor
+        {w.disk}
         <span
           className={cn(
             "ml-auto rounded-full px-1.5 py-px text-[10px]",
             tight ? "bg-resaltador/40 text-atencion-tinta" : "bg-verificado/15 text-verificado",
           )}
         >
-          {tight ? "Casi lleno" : "Con espacio"}
+          {tight ? w.almostFull : w.roomy}
         </span>
       </div>
       <p className="mt-2 flex items-baseline gap-1.5">
         <span className="figure text-2xl font-semibold">{bytes(data.free_bytes)}</span>
-        <span className="text-sm text-muted-foreground">libres de {bytes(data.total_bytes)}</span>
+        <span className="text-sm text-muted-foreground">{w.freeOf(bytes(data.total_bytes))}</span>
       </p>
       {/* Dos capas: lo que ocupa todo el sistema y, encima, lo de DocuFlow. */}
       <div className="relative mt-3 h-1.5 overflow-hidden rounded-full bg-foreground/8">
@@ -335,8 +334,7 @@ function Storage({ data }: { data: AdminOverview["storage"] }) {
         />
       </div>
       <p className="mt-2 text-xs text-muted-foreground">
-        {data.documents} documentos: {bytes(data.uploads_bytes)} en originales y{" "}
-        {bytes(data.pages_bytes)} en imágenes de página.
+        {w.diskNote(data.documents, bytes(data.uploads_bytes), bytes(data.pages_bytes))}
       </p>
     </div>
   );
@@ -344,6 +342,8 @@ function Storage({ data }: { data: AdminOverview["storage"] }) {
 
 function Authorize({ onDone }: { onDone: () => void }) {
   const still = useReducedMotion();
+  const { w } = useWords();
+  const a = w.authorize;
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<AssignableRole>("reviewer");
   const [sent, setSent] = useState(0);
@@ -356,8 +356,8 @@ function Authorize({ onDone }: { onDone: () => void }) {
     try {
       const user = await adminApi.create(email.trim(), role);
       setSent((n) => n + 1);
-      toast.success("Correo autorizado", {
-        description: `${user.email} ya puede entrar con Google (${ROLE_TEXT[user.role].toLowerCase()}).`,
+      toast.success(a.done, {
+        description: a.doneBody(user.email, w.roles[user.role].toLowerCase()),
       });
       setEmail("");
       onDone();
@@ -399,9 +399,9 @@ function Authorize({ onDone }: { onDone: () => void }) {
         </span>
         <div>
           <label htmlFor="new-email" className="text-sm font-semibold">
-            Autorizar un correo de Google
+            {a.title}
           </label>
-          <p className="text-xs text-muted-foreground">Entra con Google con ese correo, y nada más.</p>
+          <p className="text-xs text-muted-foreground">{a.lead}</p>
         </div>
       </div>
       <div className="flex flex-col gap-2 sm:flex-row">
@@ -410,15 +410,15 @@ function Authorize({ onDone }: { onDone: () => void }) {
           type="email"
           inputMode="email"
           autoComplete="off"
-          placeholder="nombre@gmail.com"
+          placeholder={a.placeholder}
           value={email}
           onChange={(e) => setEmail(e.target.value)}
           className="bg-background/80 sm:flex-1"
         />
-        <RolePicker value={role} onChange={setRole} label="Rol del correo nuevo" className="bg-background/80 sm:w-44" />
+        <RolePicker value={role} onChange={setRole} label={a.roleAria} className="bg-background/80 sm:w-44" />
         <Button type="submit" disabled={!email.trim() || pending} className="active:scale-[0.98]">
           {pending ? <LoaderCircle className="animate-spin" /> : <Send />}
-          Autorizar
+          {a.submit}
         </Button>
       </div>
     </form>
@@ -438,6 +438,7 @@ function RolePicker({
   disabled?: boolean;
   className?: string;
 }) {
+  const { w } = useWords();
   return (
     <Select value={value} onValueChange={(v) => onChange(v as AssignableRole)} disabled={disabled}>
       <SelectTrigger className={cn("w-44", className)} aria-label={label}>
@@ -446,11 +447,11 @@ function RolePicker({
       <SelectContent>
         <SelectItem value="reviewer">
           <SquarePen className="text-primary" aria-hidden />
-          Revisión
+          {w.roles.reviewer}
         </SelectItem>
         <SelectItem value="admin">
           <ShieldCheck className="text-primary" aria-hidden />
-          Administración
+          {w.roles.admin}
         </SelectItem>
       </SelectContent>
     </Select>
@@ -469,6 +470,7 @@ function UserCard({
   onChange: () => void;
 }) {
   const still = useReducedMotion();
+  const { lang, w } = useWords();
   const [confirm, setConfirm] = useState(false);
   const [purge, setPurge] = useState(false);
   const [pending, setPending] = useState(false);
@@ -477,14 +479,12 @@ function UserCard({
     setPending(true);
     try {
       const r = await adminApi.purge(user.id);
-      toast.success(`${r.deleted} ${r.deleted === 1 ? "factura borrada" : "facturas borradas"}`, {
-        description:
-          `Se liberaron ${bytes(r.freed_bytes)}.` +
-          (r.skipped ? ` ${r.skipped} se estaban leyendo y quedaron.` : ""),
+      toast.success(w.purged(r.deleted), {
+        description: w.freed(bytes(r.freed_bytes)) + (r.skipped ? w.skipped(r.skipped) : ""),
       });
       onChange();
     } catch (err) {
-      toast.error("No se pudo vaciar", {
+      toast.error(w.purgeFailed, {
         description: err instanceof Error ? err.message : String(err),
       });
     } finally {
@@ -498,14 +498,14 @@ function UserCard({
     try {
       const updated = await adminApi.update(user.id, changes);
       if ("max_documents" in changes || "chat_per_day" in changes)
-        toast.success("Cupos actualizados", { description: updated.email });
-      else if (changes.is_active === false) toast.success("Acceso quitado", { description: updated.email });
-      else if (changes.is_active === true) toast.success("Acceso devuelto", { description: updated.email });
-      else toast.success(`Ahora es de ${ROLE_TEXT[updated.role].toLowerCase()}`, { description: updated.email });
+        toast.success(w.quotasSaved, { description: updated.email });
+      else if (changes.is_active === false) toast.success(w.accessRemoved, { description: updated.email });
+      else if (changes.is_active === true) toast.success(w.accessRestored, { description: updated.email });
+      else toast.success(w.roleChanged(w.roles[updated.role].toLowerCase()), { description: updated.email });
       onChange();
     } catch (err) {
       // El mensaje de la API ya dice por que: "tiene que quedar al menos un admin".
-      toast.error("No se pudo hacer el cambio", {
+      toast.error(w.changeFailed, {
         description: err instanceof Error ? err.message : String(err),
       });
     } finally {
@@ -537,19 +537,19 @@ function UserCard({
             <span className="truncate">{name}</span>
             {isMe && (
               <span className="shrink-0 rounded-full bg-primary px-1.5 py-px text-[10px] font-semibold text-primary-foreground">
-                Tú
+                {w.you}
               </span>
             )}
           </p>
           <p className="truncate text-xs text-muted-foreground">{user.email}</p>
           <p className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
             <Clock className="size-3" aria-hidden />
-            {user.last_login_at ? `Entró ${ago(user.last_login_at)}` : "Todavía no ha entrado"}
+            {user.last_login_at ? w.lastLogin(ago(user.last_login_at, lang, w.justNow)) : w.neverLoggedIn}
           </p>
         </div>
         <Switch
           checked={user.is_active}
-          label={`Acceso de ${user.email}`}
+          label={w.accessAria(user.email)}
           disabled={isMe || pending}
           onChange={(v) => (v ? change({ is_active: true }) : setConfirm(true))}
         />
@@ -559,25 +559,25 @@ function UserCard({
         {!user.is_active ? (
           <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
             <UserX className="size-3.5" aria-hidden />
-            Sin acceso · era de {ROLE_TEXT[user.role].toLowerCase()}
+            {w.noAccess(w.roles[user.role].toLowerCase())}
           </span>
         ) : isMe ? (
           <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
             <ShieldCheck className="size-3.5" aria-hidden />
-            {ROLE_TEXT[user.role]}
+            {w.roles[user.role]}
           </span>
         ) : (
           <RolePicker
             value={user.role}
             disabled={pending}
             onChange={(r) => r !== user.role && change({ role: r })}
-            label={`Rol de ${user.email}`}
+            label={w.roleAria(user.email)}
             className="h-8 w-40 text-xs"
           />
         )}
         <span
           className="ml-auto inline-flex items-center gap-1 text-xs text-muted-foreground"
-          title="Preguntas al chat y su costo"
+          title={w.chatTitle}
         >
           <MessageSquareText className="size-3.5" aria-hidden />
           <span className="figure">{user.chat_calls}</span>
@@ -593,22 +593,16 @@ function UserCard({
             <span className="mb-1 flex size-11 items-center justify-center rounded-full bg-destructive/10 text-destructive">
               <Trash2 className="size-5" aria-hidden />
             </span>
-            <AlertDialogTitle>
-              ¿Borramos {user.documents === 1 ? "la factura" : `las ${user.documents} facturas`} de {name}?
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              Se van los archivos, las imágenes de página, lo extraído y lo corregido. No se puede
-              deshacer. Su cuenta sigue con acceso y su cupo vuelve a cero; el gasto ya hecho queda
-              en el historial.
-            </AlertDialogDescription>
+            <AlertDialogTitle>{w.purgeTitle(user.documents, name)}</AlertDialogTitle>
+            <AlertDialogDescription>{w.purgeBody}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Mejor no</AlertDialogCancel>
+            <AlertDialogCancel>{w.cancel}</AlertDialogCancel>
             <AlertDialogAction
               className="bg-destructive text-white hover:bg-destructive/90"
               onClick={purgeAll}
             >
-              Borrar todo
+              {w.purgeAll}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -620,15 +614,12 @@ function UserCard({
             <span className="mb-1 flex size-11 items-center justify-center rounded-full bg-muted text-muted-foreground">
               <UserX className="size-5" aria-hidden />
             </span>
-            <AlertDialogTitle>¿Le quitamos el acceso a {name}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Deja de poder entrar desde su siguiente clic, aunque tenga DocuFlow abierto. Lo que
-              corrigió queda como está, y le puedes devolver el acceso con el mismo interruptor.
-            </AlertDialogDescription>
+            <AlertDialogTitle>{w.removeTitle(name)}</AlertDialogTitle>
+            <AlertDialogDescription>{w.removeBody}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Mejor no</AlertDialogCancel>
-            <AlertDialogAction onClick={() => change({ is_active: false })}>Quitar acceso</AlertDialogAction>
+            <AlertDialogCancel>{w.cancel}</AlertDialogCancel>
+            <AlertDialogAction onClick={() => change({ is_active: false })}>{w.remove}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -652,6 +643,7 @@ function Quotas({
   onPurge: () => void;
 }) {
   const still = useReducedMotion();
+  const { w } = useWords();
   const [editing, setEditing] = useState(false);
   const [docs, setDocs] = useState("");
   const [chat, setChat] = useState("");
@@ -675,10 +667,10 @@ function Quotas({
         <span className="flex min-w-0 flex-1 flex-col gap-1.5">
           <span className="flex items-center gap-1.5 text-muted-foreground">
             <FileStack className="size-3.5" aria-hidden />
-            Facturas
+            {w.invoices}
             <span className={cn("figure ml-auto font-medium whitespace-nowrap", full ? "text-atencion-tinta" : "text-foreground")}>
               {user.documents}
-              {limit != null ? ` / ${limit}` : " · sin tope"}
+              {limit != null ? ` / ${limit}` : w.noLimit}
             </span>
           </span>
           {limit != null && (
@@ -692,9 +684,10 @@ function Quotas({
             </span>
           )}
         </span>
-        <span className="flex shrink-0 items-center gap-1.5 text-muted-foreground" title="Preguntas al chat por día">
+        <span className="flex shrink-0 items-center gap-1.5 text-muted-foreground" title={w.chatPerDayTitle}>
           <Gauge className="size-3.5" aria-hidden />
-          <span className="figure font-medium text-foreground">{user.chat_per_day}</span>/día
+          <span className="figure font-medium text-foreground">{user.chat_per_day}</span>
+          {w.perDay}
         </span>
         {!editing && (
           <span className="flex shrink-0 items-center">
@@ -706,7 +699,7 @@ function Quotas({
               disabled={disabled}
               onClick={open}
             >
-              Cupos
+              {w.quotas}
             </Button>
             {user.documents > 0 && (
               <Button
@@ -716,8 +709,8 @@ function Quotas({
                 className="size-7 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                 disabled={disabled}
                 onClick={onPurge}
-                aria-label={`Borrar las facturas de ${user.email}`}
-                title="Vaciar su espacio"
+                aria-label={w.purgeAria(user.email)}
+                title={w.purgeHint}
               >
                 <Trash2 className="size-3.5" />
               </Button>
@@ -727,8 +720,8 @@ function Quotas({
       </div>
       {user.max_pages != null && !editing && (
         <p className="mt-1.5 text-[11px] text-muted-foreground">
-          Hasta {user.max_pages} páginas por archivo
-          {!user.max_documents_custom && !user.chat_per_day_custom && " · cupos por defecto"}
+          {w.maxPages(user.max_pages)}
+          {!user.max_documents_custom && !user.chat_per_day_custom && w.defaults}
         </p>
       )}
 
@@ -749,24 +742,24 @@ function Quotas({
           >
             <div className="grid grid-cols-2 gap-2 pt-3">
               <label className="space-y-1 text-[11px] text-muted-foreground">
-                Facturas en total
+                {w.totalInvoices}
                 <Input
                   type="number"
                   min={0}
                   inputMode="numeric"
-                  placeholder={user.role === "admin" ? "Sin tope" : "Por defecto"}
+                  placeholder={user.role === "admin" ? w.unlimited : w.byDefault}
                   value={docs}
                   onChange={(e) => setDocs(e.target.value)}
                   className="figure h-8 bg-background text-sm"
                 />
               </label>
               <label className="space-y-1 text-[11px] text-muted-foreground">
-                Preguntas por día
+                {w.questionsPerDay}
                 <Input
                   type="number"
                   min={0}
                   inputMode="numeric"
-                  placeholder="Por defecto"
+                  placeholder={w.byDefault}
                   value={chat}
                   onChange={(e) => setChat(e.target.value)}
                   className="figure h-8 bg-background text-sm"
@@ -774,12 +767,12 @@ function Quotas({
               </label>
             </div>
             <div className="mt-2 flex items-center justify-end gap-1.5">
-              <span className="mr-auto text-[11px] text-muted-foreground">Vacío = valor por defecto</span>
+              <span className="mr-auto text-[11px] text-muted-foreground">{w.emptyMeansDefault}</span>
               <Button type="button" variant="ghost" size="sm" className="h-7 text-xs" onClick={() => setEditing(false)}>
-                Cancelar
+                {w.cancelEdit}
               </Button>
               <Button type="submit" size="sm" className="h-7 text-xs" disabled={!valid || disabled}>
-                Guardar
+                {w.save}
               </Button>
             </div>
           </motion.form>
@@ -856,6 +849,7 @@ function StackedAvatars({ users, className }: { users: AdminUser[]; className?: 
 
 function Empty({ searching }: { searching: boolean }) {
   const still = useReducedMotion();
+  const { w } = useWords();
   return (
     <motion.div
       initial={still ? false : { opacity: 0, y: 8 }}
@@ -866,9 +860,9 @@ function Empty({ searching }: { searching: boolean }) {
         <Search className="size-5" aria-hidden />
       </span>
       <div>
-        <p className="text-sm font-medium">{searching ? "Nadie coincide con eso" : "Todavía no hay nadie más"}</p>
+        <p className="text-sm font-medium">{searching ? w.noMatch : w.noOne}</p>
         <p className="text-xs text-muted-foreground">
-          {searching ? "Prueba con otro nombre, correo o filtro." : "Autoriza un correo arriba y aparecerá aquí."}
+          {searching ? w.noMatchHint : w.noOneHint}
         </p>
       </div>
     </motion.div>

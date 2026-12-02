@@ -22,6 +22,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.i18n import tr
 from app.models import Document, DocumentStatus
 
 log = logging.getLogger("docuflow.cleanup")
@@ -87,7 +88,11 @@ def delete_checked(db: Session, document: Document) -> int:
     if busy(document):
         raise HTTPException(
             status.HTTP_409_CONFLICT,
-            "Ese documento se está leyendo ahora. Espera a que termine para borrarlo.",
+            tr(
+                "Ese documento se está leyendo ahora. Espera a que termine para borrarlo.",
+                "That document is being read right now. "
+                "Wait for it to finish before deleting it.",
+            ),
         )
     return delete_document(db, document)
 

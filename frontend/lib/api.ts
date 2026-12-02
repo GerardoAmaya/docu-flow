@@ -1,6 +1,8 @@
 // Cliente de la API. Todo pasa por aqui para que el manejo de errores y la
 // URL base vivan en un solo lugar.
 
+import { pageText } from "@/lib/i18n/config";
+
 // Mismo origen: Next reenvia /api a la VM (ver next.config.ts). La sesion es
 // una cookie HttpOnly que el navegador manda solo; aqui no se toca ningun token.
 export const API_URL = "/api";
@@ -285,7 +287,13 @@ export type ActivityEvent = {
   | { kind: "login" | "authorized" | "upload" }
   | { kind: "processed"; status: DocumentStatus }
   | { kind: "failed"; detail: string | null }
-  | { kind: "corrected" | "confirmed"; field: string; before: string | null; after: string | null }
+  | {
+      kind: "corrected" | "confirmed";
+      field: string;
+      field_name?: string;
+      before: string | null;
+      after: string | null;
+    }
   | { kind: "question"; cost_usd: number; failed: boolean }
 );
 
@@ -351,21 +359,6 @@ export const api = {
   // Mismo origen: el <img> manda la cookie solo, sin token en la URL.
   pageImageUrl: (documentId: string, pageNumber: number) =>
     `${API_URL}/documents/${documentId}/pages/${pageNumber}/image`,
-};
-
-// Etiquetas en el idioma del usuario, no los nombres de columna de la base.
-export const FIELD_LABELS: Record<string, string> = {
-  vendor_name: "Proveedor",
-  vendor_tax_id: "NIT del proveedor",
-  buyer_name: "Cliente",
-  buyer_tax_id: "NIT del cliente",
-  invoice_number: "Número de factura",
-  issue_date: "Fecha de emisión",
-  due_date: "Vencimiento",
-  currency: "Moneda",
-  subtotal: "Subtotal",
-  tax_amount: "IVA",
-  total: "Total",
 };
 
 // Campos que se muestran alineados por dígito.
@@ -468,7 +461,10 @@ export const extraApi = {
         else if (event.type === "error") throw new ApiError(500, event.message);
       }
     }
-    throw new ApiError(500, "La respuesta se cortó antes de terminar.");
+    throw new ApiError(
+      500,
+      pageText("La respuesta se cortó antes de terminar.", "The response was cut off before it finished."),
+    );
   },
 };
 

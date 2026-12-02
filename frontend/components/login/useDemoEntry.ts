@@ -8,11 +8,13 @@ import { useRouter } from "next/navigation";
 import { useCallback, useState } from "react";
 
 import { ApiError, authApi } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
 
 export function useDemoEntry() {
   const router = useRouter();
   const { setProfile } = useSession();
+  const { t } = useI18n();
   const [entering, setEntering] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -25,12 +27,12 @@ export function useDemoEntry() {
     } catch (err) {
       setError(
         err instanceof ApiError && err.status === 429
-          ? "Mucha gente entrando al demo a la vez. Prueba en un minuto."
-          : "No se pudo abrir el demo ahora. Vuelve a intentarlo en un momento.",
+          ? t.demo.busy
+          : t.demo.failed,
       );
       setEntering(false);
     }
-  }, [router, setProfile]);
+  }, [router, setProfile, t]);
 
   return { enterDemo, entering, error, setError };
 }

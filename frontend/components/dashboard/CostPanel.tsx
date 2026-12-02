@@ -18,18 +18,10 @@ import {
   type ChartConfig,
 } from "@/components/ui/chart";
 import type { CostPanel as CostData } from "@/lib/dashboard-api";
+import { useI18n } from "@/lib/i18n";
 
 import { ChartCard, ChartEmpty } from "./ChartCard";
 import { integer, longMonth, money, shortMonth } from "./format";
-
-const config = {
-  cost_usd: { label: "Costo", color: "var(--indigo)" },
-} satisfies ChartConfig;
-
-const PURPOSE_LABEL: Record<string, string> = {
-  invoice_extraction: "Extracción de facturas",
-  rag_answer: "Asistente (chat)",
-};
 
 /** Centavos con sentido: $0.0041 no es "$0.00". */
 function usd(value: number): string {
@@ -41,50 +33,53 @@ function usd(value: number): string {
 
 export function CostPanel({ cost, index }: { cost: CostData; index: number }) {
   const still = useReducedMotion();
+  const { locale, t } = useI18n();
+  const w = t.dashboard.costPanel;
+  const config = { cost_usd: { label: w.cost, color: "var(--indigo)" } } satisfies ChartConfig;
+  const seconds = (ms: number) => `${(ms / 1000).toLocaleString(locale, { maximumFractionDigits: 1 })} s`;
   // Desde el primer mes con gasto: los meses previos a la app no dicen nada.
   const first = cost.monthly.findIndex((m) => m.calls > 0);
   const months = first < 0 ? [] : cost.monthly.slice(Math.min(first, cost.monthly.length - 6));
 
   const figures = [
-    { icon: CircleDollarSign, label: "Gasto total", value: usd(cost.total_cost_usd) },
+    { icon: CircleDollarSign, label: w.total, value: usd(cost.total_cost_usd) },
     {
       icon: Cpu,
-      label: "Por documento",
+      label: w.perDocument,
       value: usd(cost.cost_per_document_usd),
-      note: `${integer(cost.documents_billed)} documentos`,
+      note: w.documents(integer(cost.documents_billed)),
     },
     {
       icon: TrendingUp,
-      label: "Proyección × 1000 docs",
+      label: w.projection,
       value: usd(cost.projected_cost_per_1000_docs_usd),
       highlight: true,
     },
     {
       icon: Timer,
-      label: "Latencia media",
-      value: `${(cost.avg_latency_ms / 1000).toLocaleString("es-SV", { maximumFractionDigits: 1 })} s`,
-      note: `${integer(cost.total_calls)} llamadas`,
+      label: w.latency,
+      value: seconds(cost.avg_latency_ms),
+      note: w.calls(integer(cost.total_calls)),
     },
   ];
 
   return (
     <ChartCard
-      title="Costo del modelo"
+      title={w.title}
       icon={CircleDollarSign}
       index={index}
-      description="Medido llamada por llamada. Incluye a todas las cuentas."
+      description={w.description}
       action={
         <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary">
           <ShieldCheck className="size-3.5" aria-hidden />
-          Solo admins
+          {w.adminsOnly}
         </span>
       }
       footer={
         cost.failed_calls > 0 || cost.mocked_calls > 0 ? (
           <>
-            {cost.failed_calls > 0 && `${integer(cost.failed_calls)} llamadas con error. `}
-            {cost.mocked_calls > 0 &&
-              `${integer(cost.mocked_calls)} simuladas (modo sin API), sin costo real.`}
+            {cost.failed_calls > 0 && w.failed(integer(cost.failed_calls))}
+            {cost.mocked_calls > 0 && w.mocked(integer(cost.mocked_calls))}
           </>
         ) : undefined
       }
@@ -120,7 +115,7 @@ export function CostPanel({ cost, index }: { cost: CostData; index: number }) {
 
         <div className="min-w-0">
           {months.length === 0 ? (
-            <ChartEmpty icon={CircleDollarSign} title="Sin llamadas al modelo todavía" />
+            <ChartEmpty icon={CircleDollarSign} title={w.empty} />
           ) : (
             <ChartContainer config={config} className="aspect-auto h-44 w-full">
               <BarChart data={months} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
@@ -131,7 +126,7 @@ export function CostPanel({ cost, index }: { cost: CostData; index: number }) {
                   axisLine={false}
                   tickMargin={6}
                   minTickGap={12}
-                  tickFormatter={shortMonth}
+                  tickFormatter={(v: string) => shortMonth(v, locale)}
                 />
                 <YAxis
                   tickLine={false}
@@ -145,16 +140,16 @@ export function CostPanel({ cost, index }: { cost: CostData; index: number }) {
                     <ChartTooltipContent
                       labelFormatter={(_, p) => {
                         const m = p?.[0]?.payload?.month as string | undefined;
-                        return m ? longMonth(m) : "";
+                        return m ? longMonth(m, locale) : "";
                       }}
                       formatter={(value, _n, item) => (
                         <div className="flex w-full flex-col gap-1">
                           <div className="flex items-center justify-between gap-4">
-                            <span className="text-muted-foreground">Costo</span>
+                            <span className="text-muted-foreground">{w.cost}</span>
                             <span className="figure font-medium">{usd(Number(value))}</span>
                           </div>
                           <div className="flex items-center justify-between gap-4">
-                            <span className="text-muted-foreground">Llamadas</span>
+                            <span className="text-muted-foreground">{w.callsLabel}</span>
                             <span className="figure">{integer(item.payload.calls)}</span>
                           </div>
                         </div>
@@ -178,11 +173,10 @@ export function CostPanel({ cost, index }: { cost: CostData; index: number }) {
               {cost.by_purpose.map((p) => (
                 <li key={p.purpose} className="flex flex-wrap items-center gap-x-3 gap-y-0.5 px-3 py-2">
                   <span className="w-full min-w-0 truncate sm:w-auto sm:flex-1">
-                    {PURPOSE_LABEL[p.purpose] ?? p.purpose}
+                    {w.purposes[p.purpose] ?? p.purpose}
                   </span>
                   <span className="figure text-xs text-muted-foreground">
-                    {integer(p.calls)} llamadas ·{" "}
-                    {(p.avg_latency_ms / 1000).toLocaleString("es-SV", { maximumFractionDigits: 1 })} s
+                    {w.calls(integer(p.calls))} · {seconds(p.avg_latency_ms)}
                   </span>
                   <span className="figure w-20 text-right font-medium">{usd(p.cost_usd)}</span>
                 </li>

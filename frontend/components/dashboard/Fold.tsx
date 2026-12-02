@@ -14,6 +14,7 @@ import { ChevronDown, type LucideIcon } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useId, useState, type ReactNode } from "react";
 
+import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 export function Fold({
@@ -34,6 +35,7 @@ export function Fold({
   children: ReactNode;
 }) {
   const still = useReducedMotion();
+  const words = useI18n().t.dashboard.fold;
   const panelId = useId();
   const storageKey = `docuflow.panel.${id}`;
   const [open, setOpen] = useState(defaultOpen);
@@ -76,7 +78,7 @@ export function Fold({
             <span className="mt-0.5 block truncate text-xs text-muted-foreground sm:text-sm">{summary}</span>
           )}
         </span>
-        <span className="hidden text-xs text-muted-foreground sm:inline">{open ? "Ocultar" : "Ver detalle"}</span>
+        <span className="hidden text-xs text-muted-foreground sm:inline">{open ? words.hide : words.show}</span>
         <ChevronDown
           className={cn(
             "size-4 shrink-0 text-muted-foreground transition-transform duration-300",

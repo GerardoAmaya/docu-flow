@@ -17,6 +17,7 @@ from app.core import progress, quotas, rate_limit
 from app.core.auth import SESSION_VISITOR, require
 from app.core.config import settings
 from app.core.db import SessionLocal, get_db
+from app.core.i18n import tr
 from app.core.permissions import Permission, Role
 from app.core.scope import scope_for
 from app.models import User
@@ -57,7 +58,13 @@ def enforce_chat_quota(request: Request, db: Session, user: User) -> None:
                 window_seconds=rate_limit.DAY,
                 zone=zone,
             )
-            _deny(mine, "Llegaste al límite de preguntas del demo por hoy.")
+            _deny(
+                mine,
+                tr(
+                    "Llegaste al límite de preguntas del demo por hoy.",
+                    "You've reached the demo's question limit for today.",
+                ),
+            )
             shared = rate_limit.hit(
                 db,
                 scope="chat_demo_global",
@@ -66,7 +73,13 @@ def enforce_chat_quota(request: Request, db: Session, user: User) -> None:
                 window_seconds=rate_limit.DAY,
                 zone=zone,
             )
-            _deny(shared, "El demo alcanzó su límite de preguntas de hoy. Vuelve mañana.")
+            _deny(
+                shared,
+                tr(
+                    "El demo alcanzó su límite de preguntas de hoy. Vuelve mañana.",
+                    "The demo reached its question limit for today. Come back tomorrow.",
+                ),
+            )
         else:
             mine = rate_limit.hit(
                 db,
@@ -76,7 +89,13 @@ def enforce_chat_quota(request: Request, db: Session, user: User) -> None:
                 window_seconds=rate_limit.DAY,
                 zone=zone,
             )
-            _deny(mine, "Llegaste al límite diario de preguntas de tu cuenta.")
+            _deny(
+                mine,
+                tr(
+                    "Llegaste al límite diario de preguntas de tu cuenta.",
+                    "You've reached your account's daily question limit.",
+                ),
+            )
     finally:
         # Commit aunque se corte: un 429 deshace la transaccion y el contador
         # no subiria nunca para quien ya se paso.
@@ -175,7 +194,15 @@ def chat_stream(
                 events.put({"type": "result", "data": data})
             except Exception:
                 log.exception("fallo el chat por streaming")
-                events.put({"type": "error", "message": "No se pudo responder la pregunta."})
+                events.put(
+                    {
+                        "type": "error",
+                        "message": tr(
+                            "No se pudo responder la pregunta.",
+                            "The question couldn't be answered.",
+                        ),
+                    }
+                )
             finally:
                 events.put(None)
 

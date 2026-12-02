@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.core import quotas
 from app.core.auth import CurrentUser, require
 from app.core.db import get_db
+from app.core.i18n import tr
 from app.core.permissions import Permission, Role
 from app.core.scope import scope_for, visible_document
 from app.models import Document, DocumentStatus, Invoice, User
@@ -128,7 +129,7 @@ def upload_document(
         if parsed.tipo_dte in dte.REJECTED_TYPES:
             _discard(db, stored)
             raise HTTPException(
-                status.HTTP_422_UNPROCESSABLE_ENTITY, dte.REJECTED_TYPES[parsed.tipo_dte]
+                status.HTTP_422_UNPROCESSABLE_ENTITY, dte.rejected_reason(parsed.tipo_dte)
             )
 
     existing = db.scalar(
@@ -152,7 +153,10 @@ def upload_document(
         _discard(db, stored)
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
-            f"Llegaste al límite de {limit} documentos de tu cuenta.",
+            tr(
+                f"Llegaste al límite de {limit} documentos de tu cuenta.",
+                f"You reached your account's limit of {limit} documents.",
+            ),
         )
 
     try:
@@ -168,7 +172,10 @@ def upload_document(
         _discard(db, stored)
         raise HTTPException(
             status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            f"El archivo tiene {pages} páginas; el máximo por archivo es {max_pages}.",
+            tr(
+                f"El archivo tiene {pages} páginas; el máximo por archivo es {max_pages}.",
+                f"The file has {pages} pages; the maximum per file is {max_pages}.",
+            ),
         )
 
     document = Document(
@@ -267,7 +274,10 @@ def delete_one(
 
     document = visible_document(db, user, document_id)
     if not can(user.role, Permission.delete_documents) and document.owner_id != user.id:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Document not found.")
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            tr("No se encontró el documento.", "Document not found."),
+        )
     return {"deleted": 1, "freed_bytes": delete_checked(db, document)}
 
 

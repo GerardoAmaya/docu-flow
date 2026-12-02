@@ -18,17 +18,10 @@ import {
   type ChartConfig,
 } from "@/components/ui/chart";
 import type { ConfidenceBucket } from "@/lib/dashboard-api";
+import { useI18n } from "@/lib/i18n";
 
 import { ChartCard, ChartEmpty } from "./ChartCard";
 import { integer, percent } from "./format";
-
-const config = {
-  flagged: {
-    label: "Va a revisión",
-    color: "color-mix(in oklab, var(--resaltador) 72%, var(--atencion-tinta))",
-  },
-  passed: { label: "Pasa directo", color: "var(--primary)" },
-} satisfies ChartConfig;
 
 export function ConfidenceChart({
   buckets,
@@ -42,6 +35,15 @@ export function ConfidenceChart({
   index: number;
 }) {
   const still = useReducedMotion();
+  const tx = useI18n().t.dashboard;
+  const w = tx.confidence;
+  const config = {
+    flagged: {
+      label: w.flagged,
+      color: "color-mix(in oklab, var(--resaltador) 72%, var(--atencion-tinta))",
+    },
+    passed: { label: w.passed, color: "var(--primary)" },
+  } satisfies ChartConfig;
   const rows = buckets.map((b) => ({
     ...b,
     label: `${Math.round(b.start * 100)}`,
@@ -53,25 +55,26 @@ export function ConfidenceChart({
 
   return (
     <ChartCard
-      title="Confianza de la extracción"
+      title={w.title}
       icon={Gauge}
       index={index}
       description={
         <>
-          Cada campo leído, según qué tan seguro estuvo el modelo. Bajo{" "}
-          <span className="figure">{percent(threshold)}</span> lo confirma una persona.
+          {w.description.before}
+          <span className="figure">{percent(threshold)}</span>
+          {w.description.after}
         </>
       }
       footer={
         total > 0 ? (
           <>
-            <span className="figure text-foreground">{percent(below / total)}</span> de los campos
-            quedó bajo el umbral.
+            <span className="figure text-foreground">{percent(below / total)}</span>
+            {w.below}
             {missing > 0 && (
               <>
-                {" "}
-                Los <span className="figure text-foreground">{integer(missing)}</span> en 0 % son
-                datos que no venían en el documento.
+                {w.missing.before}
+                <span className="figure text-foreground">{integer(missing)}</span>
+                {w.missing.after}
               </>
             )}
           </>
@@ -79,7 +82,7 @@ export function ConfidenceChart({
       }
     >
       {total === 0 ? (
-        <ChartEmpty icon={Gauge} title="Todavía no hay campos extraídos" />
+        <ChartEmpty icon={Gauge} title={tx.noData} />
       ) : (
         <>
           <ChartContainer config={config} className="aspect-auto h-52 w-full">
@@ -101,7 +104,7 @@ export function ConfidenceChart({
                   stroke="var(--atencion-tinta)"
                   strokeDasharray="4 3"
                   label={{
-                    value: "umbral",
+                    value: w.threshold,
                     position: "top",
                     fill: "var(--atencion-tinta)",
                     fontSize: 10,
@@ -116,7 +119,7 @@ export function ConfidenceChart({
                     labelFormatter={(_, payload) => {
                       const b = payload?.[0]?.payload as (typeof rows)[number] | undefined;
                       return b
-                        ? `${Math.round(b.start * 100)}–${Math.round(b.end * 100)} % de confianza`
+                        ? w.range(Math.round(b.start * 100), Math.round(b.end * 100))
                         : "";
                     }}
                     formatter={(value, _n, item) => {
@@ -124,7 +127,7 @@ export function ConfidenceChart({
                       return (
                         <div className="flex w-full items-center justify-between gap-4">
                           <span className="text-muted-foreground">
-                            {b.flagged ? "Campos a revisión" : "Campos que pasan"}
+                            {b.flagged ? w.flaggedFields : w.passedFields}
                           </span>
                           <span className="figure font-medium">{integer(Number(value))}</span>
                         </div>

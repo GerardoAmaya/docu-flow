@@ -6,6 +6,7 @@ import type { MouseEvent } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useI18n } from "@/lib/i18n";
 
 /**
  * Cambiar entre claro y oscuro, con una transicion.
@@ -22,6 +23,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
  */
 export function ThemeToggle() {
   const { resolvedTheme, setTheme } = useTheme();
+  const { t } = useI18n();
 
   const cambiar = (e: MouseEvent<HTMLButtonElement>) => {
     const nuevo = resolvedTheme === "dark" ? "light" : "dark";
@@ -66,7 +68,7 @@ export function ThemeToggle() {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button variant="ghost" size="icon" onClick={cambiar} aria-label="Cambiar tema">
+        <Button variant="ghost" size="icon" onClick={cambiar} aria-label={t.theme.toggle}>
           <span className="relative size-4">
             {/* Con keyframes y no con transition: next-themes apaga todas las
                 transiciones justo al cambiar de tema, y el giro quedaba cortado. */}
@@ -75,7 +77,7 @@ export function ThemeToggle() {
           </span>
         </Button>
       </TooltipTrigger>
-      <TooltipContent>Cambiar tema</TooltipContent>
+      <TooltipContent>{t.theme.toggle}</TooltipContent>
     </Tooltip>
   );
 }

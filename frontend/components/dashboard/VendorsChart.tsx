@@ -16,13 +16,10 @@ import {
   type ChartConfig,
 } from "@/components/ui/chart";
 import type { VendorPoint } from "@/lib/dashboard-api";
+import { useI18n } from "@/lib/i18n";
 
 import { ChartCard, ChartEmpty } from "./ChartCard";
 import { compactMoney, money, percent, shortVendor } from "./format";
-
-const config = {
-  total_sum: { label: "Facturado", color: "var(--primary)" },
-} satisfies ChartConfig;
 
 export function VendorsChart({
   data,
@@ -36,6 +33,10 @@ export function VendorsChart({
   index: number;
 }) {
   const still = useReducedMotion();
+  const { locale, t } = useI18n();
+  const tx = t.dashboard;
+  const v = tx.vendors;
+  const config = { total_sum: { label: tx.billed, color: "var(--primary)" } } satisfies ChartConfig;
   const wide = useWide();
   const rows = data.map((v) => ({ ...v, label: shortVendor(v.vendor_name, wide ? 30 : 16) }));
   const top = data[0];
@@ -43,16 +44,17 @@ export function VendorsChart({
 
   return (
     <ChartCard
-      title="Principales proveedores"
+      title={v.title}
       icon={Store}
       index={index}
-      description="Dónde se concentra el gasto. Variantes del mismo nombre por OCR cuentan aparte."
+      description={v.description}
       footer={
         top && topShare > 0 ? (
           <>
-            <span className="font-medium text-foreground">{shortVendor(top.vendor_name, 40)}</span>{" "}
-            concentra el <span className="figure text-foreground">{percent(topShare)}</span> de lo
-            facturado.
+            <span className="font-medium text-foreground">{shortVendor(top.vendor_name, 40)}</span>
+            {v.concentrates.before}
+            <span className="figure text-foreground">{percent(topShare)}</span>
+            {v.concentrates.after}
           </>
         ) : undefined
       }
@@ -60,8 +62,8 @@ export function VendorsChart({
       {rows.length === 0 ? (
         <ChartEmpty
           icon={Store}
-          title="Todavía no hay proveedores"
-          hint="Aparecen cuando una factura trae el nombre de quien la emite."
+          title={v.emptyTitle}
+          hint={v.emptyHint}
         />
       ) : (
         <ChartContainer
@@ -89,16 +91,16 @@ export function VendorsChart({
                     (payload?.[0]?.payload?.vendor_name as string | undefined) ?? ""
                   }
                   formatter={(_value, _name, item) => {
-                    const v = item.payload as VendorPoint;
+                    const p = item.payload as VendorPoint;
                     return (
                       <div className="flex w-full flex-col gap-1">
                         <div className="flex items-center justify-between gap-4">
-                          <span className="text-muted-foreground">Facturado</span>
-                          <span className="figure font-medium">{money(v.total_sum, currency)}</span>
+                          <span className="text-muted-foreground">{tx.billed}</span>
+                          <span className="figure font-medium">{money(p.total_sum, currency)}</span>
                         </div>
                         <div className="flex items-center justify-between gap-4">
-                          <span className="text-muted-foreground">Facturas</span>
-                          <span className="figure">{v.invoice_count}</span>
+                          <span className="text-muted-foreground">{tx.invoicesLabel}</span>
+                          <span className="figure">{p.invoice_count}</span>
                         </div>
                       </div>
                     );
@@ -120,7 +122,7 @@ export function VendorsChart({
                 offset={8}
                 className="figure fill-foreground"
                 fontSize={11}
-                formatter={(v: unknown) => compactMoney(Number(v))}
+                formatter={(v: unknown) => compactMoney(Number(v), locale)}
               />
             </Bar>
           </BarChart>

@@ -381,3 +381,12 @@ def test_cupo_de_voyage_solo_espera_cuando_se_llena(monkeypatch):
     finally:
         _progress._listener.reset(token)
         embeddings._recent_calls.clear()
+
+
+def test_mensajes_en_el_idioma_de_la_cookie(client):
+    """La cookie del frontend elige el idioma de los errores; sin ella, espanol."""
+    assert client.get("/auth/me").json()["detail"] == "Hay que iniciar sesión."
+    client.cookies.set("docuflow_lang", "en")
+    assert client.get("/auth/me").json()["detail"] == "You need to sign in."
+    client.cookies.set("docuflow_lang", "fr")  # desconocido: idioma base
+    assert client.get("/auth/me").json()["detail"] == "Hay que iniciar sesión."

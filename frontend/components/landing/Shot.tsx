@@ -5,10 +5,21 @@
  * DOM y la clase `dark` del html decide cual se ve. Con `loading="lazy"` el
  * navegador no descarga la que esta oculta (display: none), asi que cada
  * visitante baja solo la de su tema.
+ *
+ * Las capturas en ingles viven en /public/landing/en con los mismos nombres.
  */
+"use client";
+
 import Image from "next/image";
 
+import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+
+/** Carpeta de las capturas en el idioma de la pagina. */
+function useShotDir() {
+  const { lang } = useI18n();
+  return lang === "en" ? "/landing/en" : "/landing";
+}
 
 interface ShotProps {
   /** Nombre base en /public/landing: `${name}-light.webp` y `${name}-dark.webp`. */
@@ -30,6 +41,7 @@ interface ShotProps {
 }
 
 export function Shot({ name, width, height, alt, sizes, label, single, mobile, className }: ShotProps) {
+  const dir = useShotDir();
   return (
     <figure
       className={cn(
@@ -59,7 +71,7 @@ export function Shot({ name, width, height, alt, sizes, label, single, mobile, c
         </>
       ) : single ? (
         <Image
-          src={`/landing/${name}.webp`}
+          src={`${dir}/${name}.webp`}
           width={width}
           height={height}
           alt={alt}
@@ -89,11 +101,12 @@ function Themed({
   sizes: string;
   className?: string;
 }) {
+  const dir = useShotDir();
   const common = { width, height, alt, sizes };
   return (
     <div className={className}>
-      <Image src={`/landing/${name}-light.webp`} {...common} className="h-auto w-full dark:hidden" />
-      <Image src={`/landing/${name}-dark.webp`} {...common} className="hidden h-auto w-full dark:block" />
+      <Image src={`${dir}/${name}-light.webp`} {...common} className="h-auto w-full dark:hidden" />
+      <Image src={`${dir}/${name}-dark.webp`} {...common} className="hidden h-auto w-full dark:block" />
     </div>
   );
 }

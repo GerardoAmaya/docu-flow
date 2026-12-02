@@ -18,14 +18,20 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useMemo, useState } from "react";
 
 import type { DayPoint } from "@/lib/dashboard-api";
+import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 import { ChartCard, ChartEmpty } from "./ChartCard";
 import { money } from "./format";
 
-const LOCALE = "es-SV";
-const WEEKDAYS = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
-const WEEKDAY_NAMES = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"];
+/** Nombres de los dias, de lunes a domingo, en el idioma de la pagina. El
+ * 5 de enero de 2026 fue lunes. */
+function weekdayNames(locale: string, weekday: "short" | "long"): string[] {
+  return Array.from({ length: 7 }, (_, i) => {
+    const name = new Date(2026, 0, 5 + i).toLocaleDateString(locale, { weekday });
+    return weekday === "short" ? name.charAt(0).toUpperCase() + name.slice(1).replace(/\.$/, "") : name;
+  });
+}
 
 function iso(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -46,8 +52,8 @@ function monthIndex(d: Date): number {
   return d.getFullYear() * 12 + d.getMonth();
 }
 
-function monthName(index: number): string {
-  return new Date(Math.floor(index / 12), index % 12, 1).toLocaleDateString(LOCALE, {
+function monthName(index: number, locale: string): string {
+  return new Date(Math.floor(index / 12), index % 12, 1).toLocaleDateString(locale, {
     month: "long",
     year: "numeric",
   });
@@ -67,6 +73,10 @@ export function SpendCalendar({
   className?: string;
 }) {
   const still = useReducedMotion();
+  const { locale, t } = useI18n();
+  const words = t.dashboard.calendar;
+  const weekdays = useMemo(() => weekdayNames(locale, "short"), [locale]);
+  const weekdayLong = useMemo(() => weekdayNames(locale, "long"), [locale]);
   const byDay = useMemo(() => new Map(days.map((d) => [d.day, d])), [days]);
   const last = monthIndex(parseDay(end));
   const first = Math.max(
@@ -84,15 +94,15 @@ export function SpendCalendar({
     setMonth((m) => Math.min(last, Math.max(first, m + step)));
   }
 
-  const name = monthName(month);
+  const name = monthName(month, locale);
 
   return (
     <ChartCard
-      title="Calendario de gasto"
+      title={words.title}
       icon={CalendarDays}
       index={index}
       className={className}
-      description="Lo que se gastó cada día del mes. Usa las flechas para ver otros meses."
+      description={words.description}
       action={
         days.length > 0 ? (
           <div className="flex items-center gap-1">
@@ -100,7 +110,7 @@ export function SpendCalendar({
               type="button"
               onClick={() => go(-1)}
               disabled={month <= first}
-              aria-label="Mes anterior"
+              aria-label={words.prev}
               className="grid size-8 place-items-center rounded-full border text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
             >
               <ChevronLeft className="size-4" aria-hidden />
@@ -112,7 +122,7 @@ export function SpendCalendar({
               type="button"
               onClick={() => go(1)}
               disabled={month >= last}
-              aria-label="Mes siguiente"
+              aria-label={words.next}
               className="grid size-8 place-items-center rounded-full border text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
             >
               <ChevronRight className="size-4" aria-hidden />
@@ -123,12 +133,12 @@ export function SpendCalendar({
       footer={
         year.activeDays > 0 ? (
           <dl className="grid grid-cols-3 gap-x-6 gap-y-2">
-            <Stat label="En el último año, días con facturas" value={String(year.activeDays)} />
-            <Stat label="Promedio por día con facturas" value={money(year.avgPerDay, currency)} />
+            <Stat label={words.activeDays} value={String(year.activeDays)} />
+            <Stat label={words.avgPerDay} value={money(year.avgPerDay, currency)} />
             <Stat
-              label="Día de la semana que más se gasta"
-              value={year.topWeekday ?? "—"}
-              hint={year.topWeekdayShare ? `${Math.round(year.topWeekdayShare * 100)} % del gasto` : undefined}
+              label={words.topWeekday}
+              value={year.topWeekday != null ? weekdayLong[year.topWeekday] : "—"}
+              hint={year.topWeekdayShare ? words.share(Math.round(year.topWeekdayShare * 100)) : undefined}
             />
           </dl>
         ) : undefined
@@ -137,27 +147,31 @@ export function SpendCalendar({
       {days.length === 0 ? (
         <ChartEmpty
           icon={CalendarDays}
-          title="Todavía no hay facturas con fecha"
-          hint="Cada factura se anota en el día en que se emitió."
+          title={words.emptyTitle}
+          hint={words.emptyHint}
         />
       ) : (
         <div className="overflow-hidden">
           <p className="mb-4 rounded-xl bg-primary/[0.06] px-3 py-2.5 text-sm text-pretty text-muted-foreground">
             {view.activeDays === 0 ? (
               <>
-                En <span className="text-foreground">{name}</span> no llegó ninguna factura.
+                {words.noneIn.before}
+                <span className="text-foreground">{name}</span>
+                {words.noneIn.after}
               </>
             ) : (
               <>
-                En <span className="text-foreground">{name}</span> hubo facturas en{" "}
-                <b className="figure font-semibold text-foreground">{view.activeDays}</b>{" "}
-                {view.activeDays === 1 ? "día" : "días"}, por{" "}
+                {words.summary.before}
+                <span className="text-foreground">{name}</span>
+                {words.summary.had}
+                <b className="figure font-semibold text-foreground">{view.activeDays}</b>
+                {words.summary.days(view.activeDays)}
                 <b className="figure font-semibold text-foreground">{money(view.total, currency)}</b>.
                 {view.peak && view.activeDays > 1 && (
                   <>
-                    {" "}El día que más se gastó fue el{" "}
+                    {words.summary.peak}
                     <span className="marcatextos px-0.5 text-foreground">
-                      {WEEKDAY_NAMES[weekday(view.peak.date)]} {view.peak.date.getDate()}
+                      {words.peakDay(weekdayLong[weekday(view.peak.date)], view.peak.date.getDate())}
                     </span>
                     : <b className="figure font-semibold text-foreground">{money(view.peak.total, currency)}</b>.
                   </>
@@ -167,7 +181,7 @@ export function SpendCalendar({
           </p>
 
           <div className="grid grid-cols-7 gap-1 sm:gap-1.5" aria-hidden>
-            {WEEKDAYS.map((d) => (
+            {weekdays.map((d) => (
               <span key={d} className="pb-1 text-center text-[11px] font-medium text-muted-foreground">
                 {d}
               </span>
@@ -184,7 +198,7 @@ export function SpendCalendar({
               transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
               className="grid grid-cols-7 gap-1 sm:gap-1.5"
               role="grid"
-              aria-label={`Gasto por día en ${name}`}
+              aria-label={words.gridAria(name)}
             >
               {view.cells.map((c, i) =>
                 c ? (
@@ -193,10 +207,10 @@ export function SpendCalendar({
                     role="gridcell"
                     title={
                       c.count
-                        ? `${c.count} ${c.count === 1 ? "factura" : "facturas"} · ${money(c.total, currency)}`
-                        : "Sin facturas"
+                        ? words.cellTitle(c.count, money(c.total, currency))
+                        : words.none
                     }
-                    aria-label={`${c.date.getDate()}: ${c.count ? `${money(c.total, currency)} en ${c.count} ${c.count === 1 ? "factura" : "facturas"}` : "sin facturas"}`}
+                    aria-label={`${c.date.getDate()}: ${c.count ? words.cellAria(money(c.total, currency), c.count) : words.noneLower}`}
                     className={cn(
                       "flex h-14 flex-col justify-between rounded-lg border p-1.5 sm:h-16 sm:p-2",
                       c.count ? "border-transparent" : "border-border/60 bg-card",
@@ -224,7 +238,7 @@ export function SpendCalendar({
                         <span className="sm:hidden">{tiny(c.total)}</span>
                         <span className="hidden sm:inline">{money(c.total, currency, 0)}</span>
                         {c.count > 1 && (
-                          <span className="hidden font-normal opacity-75 lg:block">{c.count} facturas</span>
+                          <span className="hidden font-normal opacity-75 lg:block">{words.many(c.count)}</span>
                         )}
                       </span>
                     )}
@@ -310,7 +324,7 @@ function yearStats(days: DayPoint[]) {
   return {
     activeDays: active.length,
     avgPerDay: active.length ? spent / active.length : 0,
-    topWeekday: top >= 0 ? WEEKDAY_NAMES[top] : null,
+    topWeekday: top >= 0 ? top : null,
     topWeekdayShare: top >= 0 ? byWeekday[top] / spent : 0,
   };
 }

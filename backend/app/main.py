@@ -22,6 +22,7 @@ from app.api import (
 from app.core.auth import ensure_demo_user, require, seed_admins
 from app.core.config import settings
 from app.core.db import SessionLocal, engine
+from app.core.i18n import LanguageMiddleware
 from app.core.permissions import Permission
 
 log = logging.getLogger("docuflow")
@@ -75,6 +76,8 @@ app.add_middleware(
     same_site="lax",
     https_only=settings.is_production,
 )
+# Idioma de los mensajes del servidor, desde la cookie del frontend.
+app.add_middleware(LanguageMiddleware)
 
 
 # /health y /auth/* quedan publicos. Leer exige `view`; las acciones que

@@ -19,24 +19,18 @@ import {
   ChartTooltipContent,
   type ChartConfig,
 } from "@/components/ui/chart";
-import { FIELD_LABELS } from "@/lib/api";
 import type { FieldStats } from "@/lib/dashboard-api";
+import { useI18n } from "@/lib/i18n";
 
 import { ChartCard, ChartEmpty } from "./ChartCard";
 import { integer, percent } from "./format";
 
-const config = {
-  auto: {
-    label: "Sin tocar",
-    color: "color-mix(in oklab, var(--primary) 30%, var(--card))",
-  },
-  confirmed: { label: "Confirmado", color: "var(--verificado)" },
-  corrected: { label: "Corregido", color: "var(--destructive)" },
-  pending: {
-    label: "Pendiente",
-    color: "color-mix(in oklab, var(--resaltador) 72%, var(--atencion-tinta))",
-  },
-} satisfies ChartConfig;
+const COLORS = {
+  auto: "color-mix(in oklab, var(--primary) 30%, var(--card))",
+  confirmed: "var(--verificado)",
+  corrected: "var(--destructive)",
+  pending: "color-mix(in oklab, var(--resaltador) 72%, var(--atencion-tinta))",
+};
 
 type Row = {
   field: string;
@@ -53,13 +47,19 @@ type Row = {
 
 export function FieldReviewChart({ fields, index }: { fields: FieldStats[]; index: number }) {
   const still = useReducedMotion();
+  const { t } = useI18n();
+  const w = t.dashboard.fieldReview;
+  const config = Object.fromEntries(
+    (Object.keys(COLORS) as (keyof typeof COLORS)[]).map((k) => [k, { label: w.legend[k], color: COLORS[k] }]),
+  ) satisfies ChartConfig;
+  const fieldNames: Record<string, string> = t.fields;
   const rows: Row[] = fields
     .map((f) => {
       const confirmed = Math.max(0, f.reviewed - f.corrected);
       const auto = Math.max(0, f.extracted - f.reviewed - f.pending);
       return {
         field: f.field_name,
-        label: FIELD_LABELS[f.field_name] ?? f.field_name,
+        label: fieldNames[f.field_name] ?? f.field_name,
         auto,
         confirmed,
         corrected: f.corrected,
@@ -78,42 +78,44 @@ export function FieldReviewChart({ fields, index }: { fields: FieldStats[]; inde
 
   return (
     <ChartCard
-      title="Revisión humana por campo"
+      title={w.title}
       icon={ListChecks}
       index={index}
-      description="Qué campos pasan solos y cuáles terminan en manos de una persona."
+      description={w.description}
       action={
         reviewed > 0 ? (
           <div className="text-right">
             <p className="figure text-xl font-semibold tracking-tight">
               {percent(1 - corrected / reviewed)}
             </p>
-            <p className="text-xs text-muted-foreground">acierto en lo revisado</p>
+            <p className="text-xs text-muted-foreground">{w.accuracy}</p>
           </div>
         ) : undefined
       }
       footer={
         worst ? (
           <>
-            <span className="font-medium text-foreground">{worst.label}</span> es el campo que
-            más pide revisión: <span className="figure text-foreground">{percent(worst.touched)}</span>{" "}
-            de las veces.
+            <span className="font-medium text-foreground">{worst.label}</span>
+            {w.worst.before}
+            <span className="figure text-foreground">{percent(worst.touched)}</span>
+            {w.worst.after}
             {reviewed > 0 && (
               <>
-                {" "}
-                De <span className="figure text-foreground">{integer(reviewed)}</span> campos
-                revisados, <span className="figure text-foreground">{integer(corrected)}</span>{" "}
-                tenían un error.
+                {w.reviewed.before}
+                <span className="figure text-foreground">{integer(reviewed)}</span>
+                {w.reviewed.middle}
+                <span className="figure text-foreground">{integer(corrected)}</span>
+                {w.reviewed.after}
               </>
             )}
           </>
         ) : rows.length > 0 ? (
-          "Ningún campo ha necesitado revisión todavía."
+          w.none
         ) : undefined
       }
     >
       {rows.length === 0 ? (
-        <ChartEmpty icon={ListChecks} title="Todavía no hay campos extraídos" />
+        <ChartEmpty icon={ListChecks} title={t.dashboard.noData} />
       ) : (
         <ChartContainer
           config={config}
@@ -149,9 +151,9 @@ export function FieldReviewChart({ fields, index }: { fields: FieldStats[]; inde
                         {r.label}
                         <span className="font-normal text-muted-foreground">
                           {r.avg_confidence != null
-                            ? `Confianza media ${percent(r.avg_confidence)}`
-                            : "Sin confianza"}
-                          {r.missing > 0 ? ` · ${r.missing} sin dato` : ""}
+                            ? w.avg(percent(r.avg_confidence))
+                            : w.noConfidence}
+                          {r.missing > 0 ? w.missing(r.missing) : ""}
                         </span>
                       </span>
                     );

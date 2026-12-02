@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.core.auth import CurrentUser
 from app.core.db import get_db
+from app.core.i18n import tr
 from app.core.scope import visible_document
 from app.models import Page
 from app.schemas import PageDetail, PageList, PageSummary
@@ -45,7 +46,9 @@ def get_page(
         select(Page).where(Page.document_id == document_id, Page.page_number == page_number)
     )
     if page is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Page not found.")
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, tr("No se encontró la página.", "Page not found.")
+        )
     return PageDetail.model_validate(page)
 
 
@@ -58,9 +61,15 @@ def get_page_image(
         select(Page).where(Page.document_id == document_id, Page.page_number == page_number)
     )
     if page is None or not page.image_path:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Page image not found.")
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            tr("No se encontró la imagen de la página.", "Page image not found."),
+        )
 
     path = Path(page.image_path)
     if not path.exists():
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Page image file is missing.")
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            tr("Falta el archivo de imagen de la página.", "Page image file is missing."),
+        )
     return FileResponse(path, media_type="image/jpeg")

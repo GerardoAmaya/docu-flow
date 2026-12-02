@@ -24,14 +24,9 @@ import { LogoMark } from "@/components/brand/Logo";
 import { UserAvatar } from "@/components/UserAvatar";
 import { AnswerProgress } from "@/components/chat/AnswerProgress";
 import { ApiError, ChatAnswer, ChatStage, extraApi } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
-
-const EXAMPLES = [
-  "¿Qué le compré a Distribuidora Cuscatlán?",
-  "¿Cuál es la factura con el total más alto?",
-  "¿Cuánto gasté en servicios de mantenimiento?",
-];
 
 interface Turn {
   question: string;
@@ -46,6 +41,7 @@ export default function ChatPage() {
   const [asking, setAsking] = useState(false);
   const { profile, isDemo, setProfile } = useSession();
   const still = useReducedMotion();
+  const tx = useI18n().t.chat;
   const endRef = useRef<HTMLDivElement>(null);
   const remaining = profile?.chat_quota.remaining ?? null;
   const exhausted = remaining !== null && remaining <= 0;
@@ -125,7 +121,7 @@ export default function ChatPage() {
                   <div className="min-w-0 flex-1">
                     {turn.error ? (
                       <p className="rounded-2xl rounded-tl-md border border-destructive/30 bg-destructive/8 px-4 py-3 text-sm text-destructive">
-                        No se pudo responder. {turn.error}
+                        {tx.failed(turn.error)}
                       </p>
                     ) : turn.answer ? (
                       <Answer answer={turn.answer} />
@@ -157,14 +153,14 @@ export default function ChatPage() {
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
             disabled={exhausted}
-            placeholder={exhausted ? "Sin preguntas disponibles por hoy" : "Pregúntale algo a tus facturas"}
-            aria-label="Pregunta"
+            placeholder={exhausted ? tx.noneLeft : tx.placeholder}
+            aria-label={tx.inputAria}
             className="h-10 w-full bg-transparent outline-none placeholder:text-muted-foreground"
           />
           <button
             type="submit"
             disabled={asking || !question.trim() || exhausted}
-            aria-label="Preguntar"
+            aria-label={tx.send}
             className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground transition-all hover:brightness-110 active:scale-95 disabled:opacity-40"
           >
             <ArrowUp className="size-4" />
@@ -179,9 +175,9 @@ export default function ChatPage() {
           >
             {exhausted
               ? isDemo
-                ? "Llegaste al límite de preguntas del demo por hoy. Vuelve mañana."
-                : "Llegaste al límite de preguntas de hoy."
-              : `${remaining} ${remaining === 1 ? "pregunta disponible" : "preguntas disponibles"} hoy · cada respuesta trae sus citas`}
+                ? tx.demoExhausted
+                : tx.exhausted
+              : tx.remaining(remaining)}
           </p>
         )}
       </div>
@@ -191,6 +187,9 @@ export default function ChatPage() {
 
 function Intro({ onPick, disabled }: { onPick: (q: string) => void; disabled: boolean }) {
   const still = useReducedMotion();
+  const { t } = useI18n();
+  const tx = t.chat;
+  const ai = <span className="texto-degradado font-semibold">{t.common.ai}</span>;
   return (
     <div className="flex flex-col items-center pt-8 text-center sm:pt-16">
       <motion.span
@@ -203,17 +202,25 @@ function Intro({ onPick, disabled }: { onPick: (q: string) => void; disabled: bo
       </motion.span>
       <span className="mt-5 inline-flex items-center gap-1.5 rounded-full border bg-card/70 px-3 py-1 text-xs font-medium text-muted-foreground backdrop-blur">
         <Sparkles className="size-3.5 text-[var(--indigo)]" aria-hidden />
-        Asistente <span className="texto-degradado font-semibold">IA</span> · Claude + búsqueda híbrida
+        {t.common.aiFirst ? (
+          <>
+            {ai} {tx.badge}
+          </>
+        ) : (
+          <>
+            {tx.badge} {ai}
+          </>
+        )}
+        {tx.badgeTail}
       </span>
       <h1 className="mt-4 text-3xl font-semibold tracking-[-0.03em] text-balance sm:text-4xl">
-        Pregúntale a tus <span className="texto-degradado">facturas</span>
+        {tx.title.before}
+        <span className="texto-degradado">{tx.title.mark}</span>
+        {tx.title.after}
       </h1>
-      <p className="mt-3 max-w-md text-pretty text-muted-foreground">
-        Cada afirmación viene con la cita del documento de donde salió. Toca una cita para ver
-        el renglón resaltado sobre la página original.
-      </p>
+      <p className="mt-3 max-w-md text-pretty text-muted-foreground">{tx.lead}</p>
       <ul className="mt-8 grid w-full gap-2 sm:grid-cols-3">
-        {EXAMPLES.map((example, i) => (
+        {tx.examples.map((example, i) => (
           <motion.li
             key={example}
             initial={still ? false : { opacity: 0, y: 10 }}
@@ -241,6 +248,7 @@ function Intro({ onPick, disabled }: { onPick: (q: string) => void; disabled: bo
 
 function Answer({ answer }: { answer: ChatAnswer }) {
   const still = useReducedMotion();
+  const tx = useI18n().t.chat;
   const partialAggregate = answer.is_aggregate_question && !answer.covers_full_corpus;
 
   return (
@@ -259,12 +267,11 @@ function Answer({ answer }: { answer: ChatAnswer }) {
         <p className="mt-3 flex gap-2 rounded-lg border border-atencion-tinta/30 bg-atencion-lavado px-3 py-2 text-sm text-atencion-tinta">
           <Info className="mt-0.5 size-4 shrink-0" />
           <span>
-            Cubre solo los {answer.retrieved_chunks} fragmentos recuperados, no todas las
-            facturas. Para sumas exactas, mira el total en{" "}
+            {tx.partial.before(answer.retrieved_chunks)}
             <Link href="/" className="font-medium underline underline-offset-2">
-              Facturas
+              {tx.partial.link}
             </Link>
-            .
+            {tx.partial.after}
           </span>
         </p>
       )}
@@ -273,10 +280,8 @@ function Answer({ answer }: { answer: ChatAnswer }) {
         <div className="mt-4 border-t pt-3">
           <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
             <BadgeCheck className="size-3.5 text-verificado" />
-            {answer.citations.length}{" "}
-            {answer.citations.length === 1 ? "cita verificada" : "citas verificadas"}
-            {answer.discarded_citations > 0 &&
-              ` · ${answer.discarded_citations} descartadas por no encontrarse en el original`}
+            {tx.citations(answer.citations.length)}
+            {answer.discarded_citations > 0 && tx.discarded(answer.discarded_citations)}
           </p>
           <ul className="mt-2 grid gap-2">
             <AnimatePresence initial>
@@ -297,10 +302,10 @@ function Answer({ answer }: { answer: ChatAnswer }) {
                     <span className="mt-1.5 flex items-center gap-1.5 text-xs text-primary">
                       <FileText className="size-3.5" />
                       {citation.filename}
-                      {citation.page_number ? ` · página ${citation.page_number}` : ""}
+                      {citation.page_number ? tx.page(citation.page_number) : ""}
                       {citation.bbox && (
                         <span className="ml-auto inline-flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
-                          Ver en la factura <ArrowRight className="size-3" />
+                          {tx.viewInInvoice} <ArrowRight className="size-3" />
                         </span>
                       )}
                     </span>
@@ -314,7 +319,7 @@ function Answer({ answer }: { answer: ChatAnswer }) {
 
       {!answer.sufficient_context && answer.citations.length === 0 && (
         <p className="mt-3 text-sm text-muted-foreground">
-          Las facturas cargadas no contienen esa información.
+          {tx.notInInvoices}
         </p>
       )}
     </motion.div>

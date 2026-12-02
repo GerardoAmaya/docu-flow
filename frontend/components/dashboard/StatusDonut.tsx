@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/chart";
 import type { DocumentStatus } from "@/lib/api";
 import type { StatusCount } from "@/lib/dashboard-api";
+import { useI18n } from "@/lib/i18n";
 
 import { ChartCard, ChartEmpty } from "./ChartCard";
 import { integer, percent } from "./format";
@@ -35,17 +36,14 @@ const GROUP_OF: Record<DocumentStatus, Group> = {
   failed: "failed",
 };
 
-const config = {
-  completed: { label: "Verificadas", color: "var(--verificado)" },
+const COLORS = {
+  completed: "var(--verificado)",
   // En claro el amarillo puro casi no se ve sobre el papel: se tuesta un
   // poco hacia su tinta. En oscuro las dos son la misma, no cambia nada.
-  review: {
-    label: "Por revisar",
-    color: "color-mix(in oklab, var(--resaltador) 72%, var(--atencion-tinta))",
-  },
-  working: { label: "En proceso", color: "var(--primary)" },
-  failed: { label: "Fallidas", color: "var(--destructive)" },
-} satisfies ChartConfig;
+  review: "color-mix(in oklab, var(--resaltador) 72%, var(--atencion-tinta))",
+  working: "var(--primary)",
+  failed: "var(--destructive)",
+};
 
 const ICON = {
   completed: CircleCheck,
@@ -56,6 +54,10 @@ const ICON = {
 
 export function StatusDonut({ data, index }: { data: StatusCount[]; index: number }) {
   const still = useReducedMotion();
+  const s = useI18n().t.dashboard.status;
+  const config = Object.fromEntries(
+    (Object.keys(COLORS) as Group[]).map((g) => [g, { label: s.groups[g], color: COLORS[g] }]),
+  ) as Record<Group, { label: string; color: string }> satisfies ChartConfig;
   const counts = new Map<Group, number>();
   for (const s of data) {
     const g = GROUP_OF[s.status] ?? "working";
@@ -69,13 +71,13 @@ export function StatusDonut({ data, index }: { data: StatusCount[]; index: numbe
 
   return (
     <ChartCard
-      title="Estado de los documentos"
+      title={s.title}
       icon={PieIcon}
       index={index}
-      description="Cuántos ya están listos y cuántos esperan algo."
+      description={s.description}
     >
       {total === 0 ? (
-        <ChartEmpty icon={CircleDashed} title="Sin documentos todavía" />
+        <ChartEmpty icon={CircleDashed} title={s.empty} />
       ) : (
         <div className="flex flex-col items-center gap-4 sm:flex-row lg:flex-col">
           <ChartContainer config={config} className="aspect-square h-48 shrink-0">
@@ -110,7 +112,7 @@ export function StatusDonut({ data, index }: { data: StatusCount[]; index: numbe
                           {integer(total)}
                         </tspan>
                         <tspan x={cx} y={cy + 16} className="fill-muted-foreground text-xs">
-                          documentos
+                          {s.documents}
                         </tspan>
                       </text>
                     );

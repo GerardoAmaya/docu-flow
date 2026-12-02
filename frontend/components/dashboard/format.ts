@@ -1,4 +1,6 @@
-// Formatos del Panel. Todo en es-SV, igual que CountUp.
+// Formatos del Panel. Los numeros salen igual en es-SV y en-US (1,234.56),
+// asi que esos usan es-SV fijo; lo que cambia con el idioma (nombres de mes,
+// el sufijo "k"/"K") recibe el locale de `useI18n()`.
 
 const LOCALE = "es-SV";
 
@@ -16,12 +18,9 @@ export function money(value: number, currency = "USD", decimals = 2): string {
   }
 }
 
-/** $12.3 mil: para ejes, donde no cabe el numero entero. */
-export function compactMoney(value: number): string {
-  return (
-    "$" +
-    value.toLocaleString(LOCALE, { notation: "compact", maximumFractionDigits: 1 })
-  );
+/** $12.3 k: para ejes, donde no cabe el numero entero. */
+export function compactMoney(value: number, locale: string): string {
+  return "$" + value.toLocaleString(locale, { notation: "compact", maximumFractionDigits: 1 });
 }
 
 export function integer(value: number): string {
@@ -40,16 +39,16 @@ function monthDate(month: string): Date {
   return new Date(y, m - 1, 1);
 }
 
-/** "2026-03" -> "mar 26". */
-export function shortMonth(month: string): string {
+/** "2026-03" -> "mar 26" / "Mar 26". */
+export function shortMonth(month: string, locale: string): string {
   return monthDate(month)
-    .toLocaleDateString(LOCALE, { month: "short", year: "2-digit" })
+    .toLocaleDateString(locale, { month: "short", year: "2-digit" })
     .replace(".", "");
 }
 
-/** "2026-03" -> "marzo de 2026". */
-export function longMonth(month: string): string {
-  return monthDate(month).toLocaleDateString(LOCALE, { month: "long", year: "numeric" });
+/** "2026-03" -> "marzo de 2026" / "March 2026". */
+export function longMonth(month: string, locale: string): string {
+  return monthDate(month).toLocaleDateString(locale, { month: "long", year: "numeric" });
 }
 
 export function duration(seconds: number | null): string {

@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.core import progress
 from app.core.config import settings
+from app.core.i18n import tr
 from app.core.scope import Scope
 from app.models import Page
 from app.services.extraction import find_in_ocr, normalize
@@ -135,7 +136,10 @@ def answer_question(
     if not hits:
         return RAGAnswer(
             question=question,
-            answer="No encontre documentos relacionados con esa pregunta.",
+            answer=tr(
+                "No encontré documentos relacionados con esa pregunta.",
+                "I didn't find any documents related to that question.",
+            ),
             citations=[],
             sufficient_context=False,
             retrieved=0,
@@ -156,9 +160,11 @@ def answer_question(
         purpose="rag_answer",
         model=settings.answer_model,
         mock_result={
-            "answer": (
-                "Modo mock: no se genero una respuesta. Los fragmentos mas "
-                f"relevantes vienen de {hits[0].filename}."
+            "answer": tr(
+                "Modo de prueba: no se generó una respuesta. Los fragmentos más "
+                f"relevantes vienen de {hits[0].filename}.",
+                "Test mode: no answer was generated. The most relevant excerpts "
+                f"come from {hits[0].filename}.",
             ),
             "citations": [],
             "sufficient_context": False,

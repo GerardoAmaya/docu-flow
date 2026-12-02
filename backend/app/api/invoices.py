@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.core.auth import CurrentUser, require
 from app.core.db import get_db
+from app.core.i18n import tr
 from app.core.permissions import Permission, Role
 from app.core.scope import scope_for, visible_document
 from app.models import Document, ExtractedField, Invoice, LLMCall, User
@@ -61,7 +62,11 @@ def get_invoice(
     invoice = db.scalar(select(Invoice).where(Invoice.document_id == document_id))
     if invoice is None:
         raise HTTPException(
-            status.HTTP_404_NOT_FOUND, "No invoice extracted for this document yet."
+            status.HTTP_404_NOT_FOUND,
+            tr(
+                "Todavía no hay factura extraída para este documento.",
+                "No invoice extracted for this document yet.",
+            ),
         )
     return InvoiceDetail.model_validate(invoice)
 
@@ -81,13 +86,20 @@ def set_category(
     if body.category not in categories.CATEGORIES:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY,
-            f"Categoria desconocida: {body.category!r}.",
+            tr(
+                f"Categoría desconocida: {body.category!r}.",
+                f"Unknown category: {body.category!r}.",
+            ),
         )
     visible_document(db, user, document_id)
     invoice = db.scalar(select(Invoice).where(Invoice.document_id == document_id))
     if invoice is None:
         raise HTTPException(
-            status.HTTP_404_NOT_FOUND, "No invoice extracted for this document yet."
+            status.HTTP_404_NOT_FOUND,
+            tr(
+                "Todavía no hay factura extraída para este documento.",
+                "No invoice extracted for this document yet.",
+            ),
         )
     invoice.category = body.category
     db.commit()
@@ -140,12 +152,16 @@ def correct_field(
     """
     field = db.get(ExtractedField, field_id)
     if field is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Field not found.")
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, tr("No se encontró el campo.", "Field not found.")
+        )
     # Corregir la factura de otra persona: 404, igual que si no existiera.
     try:
         visible_document(db, user, field.document_id)
     except HTTPException:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Field not found.") from None
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, tr("No se encontró el campo.", "Field not found.")
+        ) from None
 
     field.corrected_value = correction.corrected_value
     field.reviewed_at = datetime.now(UTC)

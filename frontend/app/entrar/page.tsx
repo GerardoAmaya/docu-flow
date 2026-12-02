@@ -21,26 +21,16 @@ import { Wordmark } from "@/components/brand/Logo";
 import { EnterCascade, GlowCard, PopIn } from "@/components/login/Motion";
 import { ScanShowcase } from "@/components/login/ScanShowcase";
 import { useDemoEntry } from "@/components/login/useDemoEntry";
+import { LangToggle } from "@/components/LangToggle";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { authApi } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
 
-const ERRORS: Record<string, string> = {
-  sin_acceso: "Esa cuenta de Google no está autorizada. Pide acceso al administrador.",
-  sin_verificar: "Google no confirmó el correo de esa cuenta.",
-  cancelado: "Cancelaste la entrada con Google.",
-  intercambio: "La entrada con Google expiró. Vuelve a intentarlo.",
-  google: "Google no pudo verificar la cuenta. Vuelve a intentarlo.",
-};
-
-const STEPS = [
-  { icon: FileSearch, text: "Lee PDFs, escaneos y fotos de facturas" },
-  { icon: ShieldCheck, text: "Cada dato con su confianza; lo dudoso lo confirma una persona" },
-  { icon: MessageSquareQuote, text: "Pregúntale a tus facturas, con cita a la página" },
-];
+const STEP_ICONS = [FileSearch, ShieldCheck, MessageSquareQuote];
 
 export default function EntrarPage() {
   return (
@@ -55,11 +45,12 @@ function Entrar() {
   const params = useSearchParams();
   const { profile, loading } = useSession();
   const { enterDemo, entering, error, setError } = useDemoEntry();
+  const { t } = useI18n();
 
   const code = params.get("error");
   useEffect(() => {
-    if (code) setError(ERRORS[code] ?? "No se pudo entrar. Vuelve a intentarlo.");
-  }, [code, setError]);
+    if (code) setError(t.entrar.errors[code] ?? t.entrar.errorFallback);
+  }, [code, setError, t]);
 
   // Con sesion ya abierta, esta pantalla sobra.
   useEffect(() => {
@@ -81,7 +72,7 @@ function Entrar() {
         />
 
         <PopIn className="relative">
-          <Link href="/bienvenida" aria-label="DocuFlow, qué es" className="inline-flex rounded-md">
+          <Link href="/bienvenida" aria-label={t.common.aboutAria} className="inline-flex rounded-md">
             <Wordmark />
           </Link>
         </PopIn>
@@ -93,20 +84,19 @@ function Entrar() {
                 <span className="absolute inline-flex size-full animate-ping rounded-full bg-resaltador opacity-75 motion-reduce:hidden" />
                 <span className="relative inline-flex size-1.5 rounded-full bg-resaltador" />
               </span>
-              OCR + IA con la confianza medida
+              {t.pitch.badge}
             </span>
           </EnterCascade>
           <EnterCascade delay={0.15}>
             <h1 className="mt-5 text-4xl leading-[1.03] font-semibold tracking-[-0.035em] text-balance lg:text-[3.6rem]">
-              Facturas escaneadas,{" "}
-              <span className="texto-degradado">datos que puedes verificar.</span>
+              {t.pitch.title} <span className="texto-degradado">{t.pitch.titleAccent}</span>
             </h1>
           </EnterCascade>
           <EnterCascade delay={0.3}>
             <p className="mt-5 max-w-lg text-pretty text-muted-foreground lg:text-lg">
-              DocuFlow lee cada factura, extrae los campos y{" "}
-              <span className="marcatextos text-foreground">marca los dudosos</span> para que una
-              persona los confirme antes de que lleguen a la contabilidad.
+              {t.entrar.lead.before}
+              <span className="marcatextos text-foreground">{t.entrar.lead.mark}</span>
+              {t.entrar.lead.after}
             </p>
           </EnterCascade>
 
@@ -114,23 +104,26 @@ function Entrar() {
             <ScanShowcase />
           </EnterCascade>
 
-          <ol aria-label="Qué hace" className="mt-8 space-y-3 md:hidden">
-            {STEPS.map(({ icon: Icon, text }, i) => (
-              <EnterCascade key={text} delay={0.45 + i * 0.1}>
-                <li className="flex items-center gap-3 text-sm">
-                  <span className="grid size-8 place-items-center rounded-lg bg-primary/10 text-primary ring-1 ring-primary/15">
-                    <Icon className="size-4" />
-                  </span>
-                  {text}
-                </li>
-              </EnterCascade>
-            ))}
+          <ol aria-label={t.entrar.stepsAria} className="mt-8 space-y-3 md:hidden">
+            {t.entrar.steps.map((text, i) => {
+              const Icon = STEP_ICONS[i];
+              return (
+                <EnterCascade key={i} delay={0.45 + i * 0.1}>
+                  <li className="flex items-center gap-3 text-sm">
+                    <span className="grid size-8 place-items-center rounded-lg bg-primary/10 text-primary ring-1 ring-primary/15">
+                      <Icon className="size-4" />
+                    </span>
+                    {text}
+                  </li>
+                </EnterCascade>
+              );
+            })}
           </ol>
         </div>
 
         <EnterCascade delay={0.9} className="relative">
           <p className="text-xs text-muted-foreground">
-            Hecho por{" "}
+            {t.entrar.madeBy}{" "}
             <a
               href="https://github.com/GerardoAmaya/docu-flow"
               target="_blank"
@@ -139,7 +132,7 @@ function Entrar() {
             >
               Gerardo Amaya
             </a>{" "}
-            · FastAPI, pgvector, Claude y Next.js
+            {t.entrar.stackLine}
           </p>
         </EnterCascade>
       </section>
@@ -158,21 +151,22 @@ function Entrar() {
         />
         <Link
           href="/bienvenida"
-          aria-label="DocuFlow, qué es"
+          aria-label={t.common.aboutAria}
           className="absolute top-4 left-6 rounded-md lg:hidden"
         >
           <Wordmark />
         </Link>
-        <div className="fixed top-3 right-3 z-10 lg:absolute lg:top-4 lg:right-4">
+        <div className="fixed top-3 right-3 z-10 flex items-center gap-1.5 lg:absolute lg:top-4 lg:right-4">
+          <LangToggle />
           <ThemeToggle />
         </div>
 
         <GlowCard delay={0.2} className="max-w-sm">
           <div className="space-y-7 p-7 sm:p-8">
             <div className="space-y-2">
-              <h2 className="text-2xl font-semibold tracking-tight">Entrar a DocuFlow</h2>
+              <h2 className="text-2xl font-semibold tracking-tight">{t.entrar.cardTitle}</h2>
               <p className="text-sm text-pretty text-muted-foreground">
-                La cola de revisión, las facturas extraídas y el chat con citas.
+                {t.entrar.cardLead}
               </p>
             </div>
 
@@ -184,18 +178,18 @@ function Entrar() {
               >
                 <a href={authApi.googleStartUrl}>
                   <GoogleMark className="size-4" />
-                  Continuar con Google
+                  {t.entrar.google}
                 </a>
               </Button>
               <p className="text-xs text-muted-foreground">
-                Solo cuentas autorizadas. Tener cuenta de Google no da acceso.
+                {t.entrar.googleNote}
               </p>
             </div>
 
             <div className="flex items-center gap-3">
               <Separator className="flex-1" />
               <span className="text-[11px] tracking-wider text-muted-foreground uppercase">
-                o explóralo
+                {t.entrar.or}
               </span>
               <Separator className="flex-1" />
             </div>
@@ -207,13 +201,13 @@ function Entrar() {
                 className="destello group h-11 w-full text-sm active:scale-[0.98]"
               >
                 <Eye className="size-4" />
-                {entering ? "Abriendo el demo…" : "Probar la demo"}
+                {entering ? t.demo.opening : t.demo.open}
                 <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" />
               </Button>
               <ul className="space-y-1 text-xs text-muted-foreground">
-                <li>· Sin registro. Ves las 12 facturas de ejemplo y la revisión.</li>
-                <li>· Las correcciones se simulan y no se guardan.</li>
-                <li>· Unas cuantas preguntas al chat por día.</li>
+                {t.entrar.demoPoints.map((point) => (
+                  <li key={point}>{point}</li>
+                ))}
               </ul>
             </div>
 
