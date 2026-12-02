@@ -26,7 +26,8 @@ y por proveedor, y el detalle de cada línea. Cada factura se clasifica en una
 mismo proveedor ("Ferretería El Constructor" / "Ferreteria El Constructor,
 S.A. de C.V.") se **unifican** antes de sumar. Las **facturas electrónicas de
 Hacienda (DTE)** se suben como JSON y se leen directo: sin OCR, sin modelo,
-datos exactos y costo cero.
+datos exactos y costo cero. La interfaz, los mensajes del servidor, las
+respuestas del analista y el Excel están en **español e inglés**.
 
 **[Demo en vivo](https://docu-flow-nine-xi.vercel.app)** · [API y documentación](https://34-26-167-167.sslip.io/docs)
 
@@ -41,7 +42,46 @@ La demo trae 12 facturas ya procesadas. Empezá por `hard_01.jpg` en la cola de
 revisión: es una foto degradada a propósito, y ahí se ve el flujo completo de
 corrección humana.
 
-<!-- TODO: GIF de 15 segundos de la pantalla de revisión, grabado en la demo. -->
+<p align="center">
+  <img src="docs/img/revision.gif" width="860" alt="Revisión de hard_01.jpg: la lupa muestra de dónde salió el proveedor, se corrige 'sdora Cus atan' a 'Distribuidora Cuscatlan' y el campo queda verificado con el valor original tachado">
+</p>
+<p align="center">Revisión en el demo: el OCR leyó "sdora Cus atan" con 61 % de confianza;
+la lupa muestra la zona exacta de la página, se corrige y el valor original queda guardado aparte.</p>
+
+## Capturas
+
+<table>
+  <tr>
+    <td width="50%"><img src="frontend/public/landing/panel-light.webp" alt="Panel con indicadores, facturado por mes y estado de los documentos"></td>
+    <td width="50%"><img src="frontend/public/landing/categorias-light.webp" alt="Gasto por categoría"></td>
+  </tr>
+  <tr>
+    <td><b>Panel.</b> Facturado por mes, documentos que pasaron sin revisión y lo que espera confirmación.</td>
+    <td><b>Categorías.</b> Cada factura se clasifica en la misma llamada que la lee.</td>
+  </tr>
+  <tr>
+    <td><img src="frontend/public/landing/proveedores-light.webp" alt="Mapa de proveedores"></td>
+    <td><img src="frontend/public/landing/excel.webp" alt="Hoja de resumen del Excel exportado"></td>
+  </tr>
+  <tr>
+    <td><b>Proveedores.</b> Las variantes de un mismo nombre se unifican antes de sumar.</td>
+    <td><b>Excel.</b> Resumen con gráficos nativos; los totales son fórmulas que se recalculan.</td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="frontend/public/landing/telefono-revision-light.webp" width="230" alt="Revisión en el teléfono">
+  &nbsp;
+  <img src="frontend/public/landing/telefono-calendario-light.webp" width="230" alt="Calendario de gasto en el teléfono">
+  &nbsp;
+  <img src="frontend/public/landing/telefono-categorias-dark.webp" width="230" alt="Categorías en el teléfono, tema oscuro">
+</p>
+<p align="center">En el teléfono: revisión, calendario de gasto y categorías (tema oscuro).</p>
+
+<p align="center">
+  <img src="frontend/public/landing/en/panel-dark.webp" width="860" alt="Dashboard in English, dark theme">
+</p>
+<p align="center">La misma app en inglés y tema oscuro: el idioma se cambia desde el encabezado.</p>
 
 ---
 
@@ -272,6 +312,17 @@ facturas y estado de revisión— con parámetros enlazados. El modelo decide cu
 correr y con qué filtros; los números salen de Postgres. El alcance del usuario
 lo pone el servidor, no es un argumento que el modelo controle.
 
+<table>
+  <tr>
+    <td width="57%"><img src="docs/img/chat.webp" alt="El chat responde USD 3,209.20 y avisa que solo vio 8 fragmentos"></td>
+    <td width="43%"><img src="docs/img/analista.webp" alt="El analista responde USD 3,490.57 con una consulta a los datos"></td>
+  </tr>
+  <tr>
+    <td><b>Chat (RAG).</b> Contesta con lo que recuperó, cita la línea y avisa que no vio todas las facturas.</td>
+    <td><b>Analista.</b> La misma pregunta sale de una consulta a Postgres: la factura más alta es otra.</td>
+  </tr>
+</table>
+
 Las consultas devuelven nombres para el usuario y no de columna: con
 `vendor_tax_id` el modelo traducía "CUIT" o "RUC", que no existen en El
 Salvador; con "NIT del proveedor" acierta.
@@ -333,14 +384,27 @@ factura.
 
 ### Un Excel que se recalcula solo
 
-`GET /invoices/export.xlsx` arma cinco hojas con XlsxWriter: resumen con
+`GET /invoices/export.xlsx` arma seis hojas con XlsxWriter: resumen con
 tarjetas y gráficos nativos de Excel, facturas en una tabla con filtros, totales
-por mes (sin saltarse meses vacíos) y por proveedor, y el detalle de líneas. Los
+por mes (sin saltarse meses vacíos), por proveedor y por categoría, y el detalle
+de líneas. Los
 resúmenes son fórmulas `SUMIFS` sobre la hoja de facturas, así que corregir un
 total en el Excel actualiza los gráficos; cada fórmula lleva además su valor ya
 calculado para que la vista previa del correo o del teléfono no muestre ceros.
 Solo se suma la moneda principal y el formato no depende del estilo de tabla,
 así se ve igual en Excel, Numbers, LibreOffice y Google Sheets.
+
+### Dos idiomas sin librería de traducción
+
+El idioma vive en una cookie. El layout raíz la lee en el servidor, así que la
+primera respuesta ya llega en el idioma correcto, sin parpadeo. Los textos están
+en diccionarios tipados: el español es la fuente y el inglés tiene que cumplir
+el mismo tipo, así que un texto faltante es un error de compilación y no una
+clave cruda en pantalla. Como la API entra por el proxy de Next en el mismo
+dominio, la cookie llega sola al backend: un middleware ASGI la deja en una
+`ContextVar` y cada mensaje se escribe donde se usa, `tr("…", "…")`. Los hilos
+del chat y del analista copian el contexto, así que también responden en el
+idioma de quien pregunta; el Excel cambia nombres de hojas y fórmulas.
 
 ### Una fila por llamada al modelo
 
@@ -410,7 +474,7 @@ Para desplegar, ver [DEPLOY.md](DEPLOY.md).
 | **Backend** | FastAPI, Celery, SQLAlchemy 2.0, migraciones Alembic reversibles y probadas en CI |
 | **Base de datos** | Modelado con procedencia y auditoría, índices HNSW y GIN, columnas generadas, deduplicación por trigramas |
 | **Seguridad** | Google OAuth con lista de acceso, roles por permiso, espacios privados, cupos por usuario, topes del demo en Postgres |
-| **Frontend** | Next.js 16 con TypeScript, revisión con lupa sobre la imagen original, panel con Recharts, administración de accesos |
+| **Frontend** | Next.js 16 con TypeScript, revisión con lupa sobre la imagen original, panel con Recharts, administración de accesos, español e inglés |
 | **Producción** | Docker, despliegue en GCP (Compute Engine) y Vercel, observabilidad de costo y latencia, GitHub Actions |
 
 ## Autor
