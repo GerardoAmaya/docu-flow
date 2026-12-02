@@ -99,7 +99,9 @@ function reachAt(top: number) {
   return BEAM_START + (BEAM_DURATION * (top + 10)) / 120;
 }
 
-export function ScanShowcase({ className }: { className?: string }) {
+type Size = "md" | "lg";
+
+export function ScanShowcase({ className, size = "md" }: { className?: string; size?: Size }) {
   const still = useReducedMotion() ?? false;
   const [cycle, setCycle] = useState(0);
 
@@ -113,10 +115,14 @@ export function ScanShowcase({ className }: { className?: string }) {
     <div
       aria-label="Ejemplo de cómo DocuFlow lee una factura"
       role="img"
-      className={cn("relative grid grid-cols-[1.05fr_1fr] items-center gap-5", className)}
+      className={cn(
+        "relative grid grid-cols-[1.05fr_1fr] items-center",
+        size === "lg" ? "gap-6 xl:gap-8" : "gap-5",
+        className,
+      )}
     >
       <Paper key={`paper-${cycle}`} still={still} />
-      <Extracted key={`list-${cycle}`} still={still} />
+      <Extracted key={`list-${cycle}`} still={still} size={size} />
     </div>
   );
 }
@@ -189,17 +195,18 @@ function FieldBox({ field, still }: { field: Field; still: boolean }) {
   );
 }
 
-function Extracted({ still }: { still: boolean }) {
+function Extracted({ still, size }: { still: boolean; size: Size }) {
   return (
-    <ol className="space-y-2">
+    <ol className={size === "lg" ? "space-y-3" : "space-y-2"}>
       {FIELDS.map((field) => (
-        <ExtractedRow key={field.key} field={field} still={still} />
+        <ExtractedRow key={field.key} field={field} still={still} size={size} />
       ))}
     </ol>
   );
 }
 
-function ExtractedRow({ field, still }: { field: Field; still: boolean }) {
+function ExtractedRow({ field, still, size }: { field: Field; still: boolean; size: Size }) {
+  const lg = size === "lg";
   const doubtful = field.confidence < THRESHOLD;
   const t = reachAt(field.box.top) + 0.25;
   // El campo dudoso termina verificado: lo confirmo una persona.
@@ -219,18 +226,25 @@ function ExtractedRow({ field, still }: { field: Field; still: boolean }) {
       animate={{ opacity: 1, x: 0, filter: "blur(0px)" }}
       transition={still ? { duration: 0 } : { delay: t, duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
       className={cn(
-        "relative rounded-lg border bg-card/80 px-3 py-2 shadow-sm backdrop-blur transition-colors duration-500",
+        "relative rounded-lg border bg-card/80 shadow-sm backdrop-blur transition-colors duration-500",
+        lg ? "rounded-xl px-4 py-3" : "px-3 py-2",
         doubtful && !reviewed && "border-atencion-tinta/50 bg-atencion-lavado",
         doubtful && reviewed && "border-verificado/40 bg-verificado-lavado",
       )}
     >
       <div className="flex items-baseline justify-between gap-2">
-        <span className="text-[10px] font-medium tracking-wider text-muted-foreground uppercase">
+        <span
+          className={cn(
+            "font-medium tracking-wider text-muted-foreground uppercase",
+            lg ? "text-[11px]" : "text-[10px]",
+          )}
+        >
           {field.label}
         </span>
         <span
           className={cn(
-            "figure text-[10px]",
+            "figure",
+            lg ? "text-xs" : "text-[10px]",
             doubtful && !reviewed ? "text-atencion-tinta" : "text-muted-foreground",
           )}
         >
@@ -238,7 +252,7 @@ function ExtractedRow({ field, still }: { field: Field; still: boolean }) {
         </span>
       </div>
       <div className="mt-0.5 flex items-center justify-between gap-2">
-        <span className="figure truncate text-[13px] font-medium">{field.value}</span>
+        <span className={cn("figure truncate font-medium", lg ? "text-base" : "text-[13px]")}>{field.value}</span>
         {doubtful && (
           <motion.span
             key={reviewed ? "ok" : "flag"}
@@ -246,7 +260,8 @@ function ExtractedRow({ field, still }: { field: Field; still: boolean }) {
             animate={{ opacity: 1, scale: 1 }}
             transition={{ type: "spring", stiffness: 500, damping: 22 }}
             className={cn(
-              "inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-px text-[10px] font-medium",
+              "inline-flex shrink-0 items-center gap-1 rounded-full font-medium",
+              lg ? "px-2 py-0.5 text-[11px]" : "px-1.5 py-px text-[10px]",
               reviewed
                 ? "bg-verificado/15 text-verificado"
                 : "bg-resaltador/40 text-atencion-tinta",
@@ -257,7 +272,7 @@ function ExtractedRow({ field, still }: { field: Field; still: boolean }) {
           </motion.span>
         )}
       </div>
-      <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-foreground/8">
+      <div className={cn("overflow-hidden rounded-full bg-foreground/8", lg ? "mt-2 h-1.5" : "mt-1.5 h-1")}>
         <motion.div
           initial={still ? false : { width: 0 }}
           animate={{ width: `${doubtful && reviewed ? 100 : pct}%` }}

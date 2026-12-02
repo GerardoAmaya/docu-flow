@@ -20,6 +20,7 @@ import {
   Highlighter,
   MessageSquareQuote,
   ScanText,
+  Smartphone,
   Sparkles,
   Upload,
   UserCheck,
@@ -35,7 +36,7 @@ import { Wordmark } from "@/components/brand/Logo";
 import { EnterCascade } from "@/components/login/Motion";
 import { ScanShowcase } from "@/components/login/ScanShowcase";
 import { useDemoEntry } from "@/components/login/useDemoEntry";
-import { Shot } from "@/components/landing/Shot";
+import { Phone, Shot } from "@/components/landing/Shot";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Button } from "@/components/ui/button";
 import { useSession } from "@/lib/session";
@@ -138,8 +139,20 @@ type Demo = ReturnType<typeof useDemoEntry>;
 function TopBar({ signedIn }: { signedIn: boolean }) {
   return (
     <header className="sticky top-0 z-40 border-b bg-background/75 backdrop-blur-xl">
-      <div className="mx-auto flex h-14 max-w-6xl items-center gap-4 px-4 sm:px-6">
-        <Link href="/bienvenida" aria-label="DocuFlow, inicio" className="shrink-0 rounded-md">
+      <div className="mx-auto flex h-14 max-w-7xl 2xl:max-w-[90rem] items-center gap-4 px-4 sm:px-6">
+        <Link
+          href="/bienvenida"
+          aria-label="DocuFlow, inicio"
+          className="shrink-0 rounded-md"
+          onClick={(e) => {
+            // Ya estamos en la bienvenida: volver arriba en vez de navegar
+            // (Next no hace nada si la ruta es la misma, y deja el #seccion).
+            e.preventDefault();
+            const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+            window.scrollTo({ top: 0, behavior: still ? "auto" : "smooth" });
+            history.replaceState(null, "", "/bienvenida");
+          }}
+        >
           <Wordmark />
         </Link>
         <nav aria-label="Secciones" className="ml-4 hidden items-center gap-1 text-sm md:flex">
@@ -188,7 +201,7 @@ function Hero({ signedIn, demo }: { signedIn: boolean; demo: Demo }) {
         className="renglones pointer-events-none absolute inset-0 [mask-image:radial-gradient(ellipse_at_30%_35%,#000_10%,transparent_72%)]"
       />
 
-      <div className="relative mx-auto grid max-w-6xl items-center gap-12 px-4 pt-14 pb-16 sm:px-6 lg:grid-cols-[1.1fr_1fr] lg:gap-14 lg:pt-24 lg:pb-24">
+      <div className="relative mx-auto grid max-w-7xl 2xl:max-w-[90rem] items-center gap-12 px-4 pt-12 pb-14 sm:px-6 lg:min-h-[calc(100svh-7rem)] lg:grid-cols-[0.95fr_1.15fr] lg:gap-12 lg:px-8 lg:py-10">
         <div>
           <EnterCascade delay={0.05}>
             <span className="inline-flex items-center gap-2 rounded-full border bg-card/60 px-3 py-1 text-xs font-medium text-muted-foreground backdrop-blur">
@@ -202,7 +215,7 @@ function Hero({ signedIn, demo }: { signedIn: boolean; demo: Demo }) {
           <EnterCascade delay={0.15}>
             <h1
               id="titulo"
-              className="mt-5 text-[2.6rem] leading-[1.03] font-semibold tracking-[-0.035em] text-balance sm:text-5xl lg:text-[3.6rem]"
+              className="mt-5 text-[2.6rem] leading-[1.03] font-semibold tracking-[-0.035em] text-balance sm:text-5xl lg:text-[3.6rem] xl:text-[4rem] 2xl:text-[4.6rem]"
             >
               Facturas escaneadas, <span className="texto-degradado">datos que puedes verificar.</span>
             </h1>
@@ -220,7 +233,7 @@ function Hero({ signedIn, demo }: { signedIn: boolean; demo: Demo }) {
         </div>
 
         <EnterCascade delay={0.5} className="hidden md:block">
-          <ScanShowcase />
+          <ScanShowcase size="lg" />
           <p className="mt-4 text-center text-xs text-muted-foreground">
             Ejemplo animado · abajo, capturas de la app de verdad
           </p>
@@ -283,7 +296,7 @@ function CtaButtons({
 function HowItWorks() {
   return (
     <section id="como-funciona" aria-labelledby="como-funciona-titulo" className="scroll-mt-16 border-b">
-      <div className="mx-auto max-w-6xl px-4 py-20 sm:px-6 lg:py-24">
+      <div className="mx-auto max-w-7xl 2xl:max-w-[90rem] px-4 py-20 sm:px-6 lg:py-24">
         <SectionHead
           eyebrow="Cómo funciona"
           id="como-funciona-titulo"
@@ -325,7 +338,7 @@ function HowItWorks() {
 function Features() {
   return (
     <section id="que-hace" aria-labelledby="que-hace-titulo" className="scroll-mt-16 border-b">
-      <div className="mx-auto max-w-6xl px-4 py-20 sm:px-6 lg:py-24">
+      <div className="mx-auto max-w-7xl 2xl:max-w-[90rem] px-4 py-20 sm:px-6 lg:py-24">
         <SectionHead
           eyebrow="Qué hace"
           id="que-hace-titulo"
@@ -403,6 +416,8 @@ function Features() {
             </Reveal>
           </div>
 
+          <PhoneRow />
+
           <FeatureRow
             icon={MessageSquareQuote}
             eyebrow="Preguntas"
@@ -432,6 +447,54 @@ function Features() {
         </div>
       </div>
     </section>
+  );
+}
+
+/** La misma app en el telefono: tres pantallas en abanico (en movil, deslizables). */
+function PhoneRow() {
+  const phones = [
+    {
+      name: "telefono-calendario",
+      alt: "El calendario de gasto en el teléfono: noviembre con el monto de cada día y el jueves 5 resaltado como el día de más gasto.",
+      side: "md:-mr-8 md:translate-y-10 md:-rotate-6 md:scale-[0.9]",
+    },
+    {
+      name: "telefono-revision",
+      alt: "La revisión de una factura fotografiada en el teléfono: la lupa sobre el NIT del proveedor, leído con 45 % de confianza.",
+      // En el movil va primero: es la pantalla que mas dice.
+      side: "z-10 order-first md:order-none",
+    },
+    {
+      name: "telefono-categorias",
+      alt: "El gasto por categoría en el teléfono: una dona con el total y la lista de categorías, ferretería y mantenimiento primero con el 31 %.",
+      side: "md:-ml-8 md:translate-y-10 md:rotate-6 md:scale-[0.9]",
+    },
+  ];
+  return (
+    <div>
+      <Reveal className="mx-auto max-w-2xl text-center">
+        <Eyebrow icon={Smartphone}>En el teléfono</Eyebrow>
+        <h3 className="mt-3 text-2xl font-semibold tracking-tight text-balance lg:text-[1.75rem]">
+          La misma app, en el bolsillo.
+        </h3>
+        <p className="mt-3 text-pretty text-muted-foreground">
+          Toma la foto del recibo, confirma el dato dudoso con la lupa y mira en qué se fue el dinero del mes. Desde
+          el navegador del celular, sin instalar nada.
+        </p>
+      </Reveal>
+      <Reveal delay={0.1}>
+        <div className="-mx-4 mt-10 flex snap-x snap-mandatory gap-4 overflow-x-auto px-[14vw] pt-2 pb-6 [scrollbar-width:none] md:mx-0 md:mt-12 md:justify-center md:gap-0 md:overflow-visible md:px-0 md:pb-12">
+          {phones.map((p) => (
+            <Phone
+              key={p.name}
+              name={p.name}
+              alt={p.alt}
+              className={cn("w-[72vw] max-w-[300px] shrink-0 snap-center md:w-[250px] lg:w-[290px]", p.side)}
+            />
+          ))}
+        </div>
+      </Reveal>
+    </div>
   );
 }
 
@@ -577,7 +640,7 @@ function Questions() {
 function Credibility() {
   return (
     <section id="como-esta-hecho" aria-labelledby="hecho-titulo" className="scroll-mt-16 border-b">
-      <div className="mx-auto max-w-6xl px-4 py-20 sm:px-6 lg:py-24">
+      <div className="mx-auto max-w-7xl 2xl:max-w-[90rem] px-4 py-20 sm:px-6 lg:py-24">
         <SectionHead
           eyebrow="Cómo está hecho"
           id="hecho-titulo"
@@ -656,7 +719,7 @@ function FinalCta({ signedIn, demo }: { signedIn: boolean; demo: Demo }) {
 function Footer() {
   return (
     <footer className="border-t">
-      <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-8 text-sm sm:flex-row sm:items-center sm:justify-between sm:px-6">
+      <div className="mx-auto flex max-w-7xl 2xl:max-w-[90rem] flex-col gap-4 px-4 py-8 text-sm sm:flex-row sm:items-center sm:justify-between sm:px-6">
         <div className="flex items-center gap-3">
           <Wordmark />
           <span className="text-muted-foreground">· proyecto de portafolio</span>

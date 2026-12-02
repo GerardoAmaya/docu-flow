@@ -97,3 +97,23 @@ function Themed({
     </div>
   );
 }
+
+/**
+ * Captura de telefono (390 x 844, a 2x) dentro de un marco de celular.
+ * Mismo par claro/oscuro que `Shot`: `${name}-light.webp` y `${name}-dark.webp`.
+ */
+export function Phone({ name, alt, className }: { name: string; alt: string; className?: string }) {
+  return (
+    <figure className={cn("relative", className)}>
+      {/* Botones laterales: solo forma, para que se lea como un telefono. */}
+      <span aria-hidden className="absolute top-[18%] -left-[3px] h-[7%] w-[3px] rounded-l-sm bg-neutral-700" />
+      <span aria-hidden className="absolute top-[28%] -left-[3px] h-[11%] w-[3px] rounded-l-sm bg-neutral-700" />
+      <span aria-hidden className="absolute top-[24%] -right-[3px] h-[14%] w-[3px] rounded-r-sm bg-neutral-700" />
+      <div className="rounded-[2.4rem] bg-neutral-900 p-[7px] shadow-[0_40px_80px_-40px_color-mix(in_oklab,var(--primary)_60%,transparent)] ring-1 ring-neutral-700 dark:ring-white/15">
+        <div className="overflow-hidden rounded-[1.95rem] bg-background">
+          <Themed name={name} width={780} height={1688} alt={alt} sizes="(min-width: 1024px) 290px, 72vw" />
+        </div>
+      </div>
+    </figure>
+  );
+}
